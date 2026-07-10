@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Eagle AI 图片助手</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="popup-page">
+  <header class="topbar">
+    <div>
+      <div class="eyebrow">EAGLE IMAGE ASSISTANT</div>
+      <h1>选择网页图片</h1>
+    </div>
+    <button id="settingsButton" class="icon-button" title="设置" aria-label="打开设置">
+      <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <circle cx="12" cy="12" r="3"></circle>
+        <path d="M19.4 15a1.8 1.8 0 0 0 .36 1.98l.04.04a2 2 0 1 1-2.83 2.83l-.04-.04a1.8 1.8 0 0 0-1.98-.36 1.8 1.8 0 0 0-1.1 1.65V21a2 2 0 1 1-4 0v-.06a1.8 1.8 0 0 0-1.1-1.65 1.8 1.8 0 0 0-1.98.36l-.04.04a2 2 0 1 1-2.83-2.83l.04-.04A1.8 1.8 0 0 0 4.6 15a1.8 1.8 0 0 0-1.65-1.1H3a2 2 0 1 1 0-4h.06A1.8 1.8 0 0 0 4.7 8.8a1.8 1.8 0 0 0-.36-1.98l-.04-.04A2 2 0 1 1 7.13 3.95l.04.04a1.8 1.8 0 0 0 1.98.36A1.8 1.8 0 0 0 10.25 2.7V3a2 2 0 1 1 4 0v-.06a1.8 1.8 0 0 0 1.1 1.65 1.8 1.8 0 0 0 1.98-.36l.04-.04a2 2 0 1 1 2.83 2.83l-.04.04a1.8 1.8 0 0 0-.36 1.98 1.8 1.8 0 0 0 1.65 1.1H21a2 2 0 1 1 0 4h-.06A1.8 1.8 0 0 0 19.4 15Z"></path>
+      </svg>
+    </button>
+  </header>
+  <main>
+    <div id="status" class="status">正在读取当前页面…</div>
+    <div id="gallery" class="gallery"></div>
+    <div id="empty" class="empty hidden">
+      <div class="empty-icon">◇</div>
+      <p>没有找到适合入库的大图。</p>
+      <small>也可以在图片上右键、悬停快捷操作，或按 Alt+Shift+E 呼出。</small>
+    </div>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

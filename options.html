@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Eagle AI 图片助手设置</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="options-page">
+  <main class="options-card">
+    <div class="eyebrow">SETTINGS</div>
+    <h1>AI 方案和用量</h1>
+    <p class="intro">选择图像识别服务，管理 API Key，并查看本机累计用量。密钥只保存在这台电脑的 Chrome 扩展存储中。</p>
+    <section class="options-stats">
+      <div class="section-heading"><div><div class="step">00</div><h2>使用统计</h2></div><button id="resetStats" class="button secondary" type="button">清零统计</button></div>
+      <div class="stats-grid">
+        <div><strong id="statInput">0</strong><span>累计输入 Token</span></div>
+        <div><strong id="statOutput">0</strong><span>累计输出 Token</span></div>
+        <div><strong id="statImages">0</strong><span>已处理图片</span></div>
+        <div><strong id="statCalls">0</strong><span>API 调用次数</span></div>
+      </div>
+    </section>
+    <form id="settingsForm">
+      <label class="field">
+        <span>AI 服务</span>
+        <select id="providerPreset">
+          <option value="custom">自定义 / 保留当前配置</option>
+          <option value="xiaomi_paygo">小米 MiMo 按量付费</option>
+          <option value="xiaomi_token_plan">小米 MiMo Token Plan</option>
+          <option value="openai">OpenAI</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>API 地址 <small>填完整地址，或填以 /v1 结尾的基础地址</small></span>
+        <input id="aiEndpoint" type="url" required>
+      </label>
+      <label class="field">
+        <span>API Key <small id="keyHint">密钥只保存在本机 Chrome</small></span>
+        <input id="apiKey" type="password" autocomplete="off" placeholder="sk-… / tp-…">
+      </label>
+      <label class="field">
+        <span>视觉模型</span>
+        <input id="aiModel" type="text" required placeholder="gpt-4.1-mini">
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>标签语言</span>
+          <select id="tagLanguage">
+            <option value="zh">简体中文</option>
+            <option value="en">English</option>
+          </select>
+        </label>
+        <label class="field">
+          <span>标签数量</span>
+          <input id="tagCount" type="number" min="10" max="15">
+        </label>
+      </div>
+      <label class="field">
+        <span>自定义提示词 <small>留空使用内置提示词</small></span>
+        <textarea id="customPrompt" rows="4" placeholder="例如：优先生成设计风格、材质和配色相关的标签"></textarea>
+      </label>
+      <button class="button primary" type="submit"><span>保存设置</span><span>✓</span></button>
+      <div id="formStatus" class="save-status"></div>
+    </form>
+  </main>
+  <script src="options.js"></script>
+</body>
+</html>

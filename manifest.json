@@ -1,0 +1,42 @@
+{
+  "manifest_version": 3,
+  "name": "Eagle AI 图片助手",
+  "version": "0.1.15",
+  "description": "从网页挑选图片，用视觉 AI 生成候选关键词，确认后保存到 Eagle。",
+  "permissions": [
+    "activeTab",
+    "contextMenus",
+    "storage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "http://localhost:41595/*",
+    "http://127.0.0.1:41595/*",
+    "https://api.openai.com/*",
+    "https://*/*",
+    "http://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://*/*"],
+      "js": ["content-ui.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "Eagle AI 图片助手",
+    "default_popup": "popup.html"
+  },
+  "commands": {
+    "open-eagle-ai-panel": {
+      "suggested_key": {
+        "default": "Alt+Shift+E"
+      },
+      "description": "呼出 Eagle AI 图片识别框"
+    }
+  },
+  "options_page": "options.html"
+}

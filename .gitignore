@@ -1,0 +1,13 @@
+﻿# Packages / generated artifacts
+*.zip
+*.crx
+*.pem
+
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Logs
+*.log

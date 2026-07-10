@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>识别并保存到 Eagle</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body class="review-page">
+  <div class="review-shell">
+    <header class="topbar">
+      <div>
+        <div class="eyebrow">REVIEW BEFORE SYNC</div>
+        <h1>确认后入库</h1>
+      </div>
+      <button id="settingsButton" class="icon-button" title="设置" aria-label="打开设置">
+        <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.8 1.8 0 0 0 .36 1.98l.04.04a2 2 0 1 1-2.83 2.83l-.04-.04a1.8 1.8 0 0 0-1.98-.36 1.8 1.8 0 0 0-1.1 1.65V21a2 2 0 1 1-4 0v-.06a1.8 1.8 0 0 0-1.1-1.65 1.8 1.8 0 0 0-1.98.36l-.04.04a2 2 0 1 1-2.83-2.83l.04-.04A1.8 1.8 0 0 0 4.6 15a1.8 1.8 0 0 0-1.65-1.1H3a2 2 0 1 1 0-4h.06A1.8 1.8 0 0 0 4.7 8.8a1.8 1.8 0 0 0-.36-1.98l-.04-.04A2 2 0 1 1 7.13 3.95l.04.04a1.8 1.8 0 0 0 1.98.36A1.8 1.8 0 0 0 10.25 2.7V3a2 2 0 1 1 4 0v-.06a1.8 1.8 0 0 0 1.1 1.65 1.8 1.8 0 0 0 1.98-.36l.04-.04a2 2 0 1 1 2.83 2.83l-.04.04a1.8 1.8 0 0 0-.36 1.98 1.8 1.8 0 0 0 1.65 1.1H21a2 2 0 1 1 0 4h-.06A1.8 1.8 0 0 0 19.4 15Z"></path>
+        </svg>
+      </button>
+    </header>
+
+    <main class="review-grid">
+      <section class="preview-panel">
+        <img id="preview" class="preview" alt="待保存图片">
+        <div id="source" class="source"></div>
+      </section>
+
+      <section class="editor-panel">
+        <div class="section-heading">
+          <div>
+            <div class="step">01</div>
+            <h2>AI 建议</h2>
+          </div>
+          <button id="analyzeButton" class="button secondary">重新识别</button>
+        </div>
+        <div id="analysisStatus" class="status" aria-live="polite">正在准备 AI 建议…</div>
+        <div id="tags" class="tags"></div>
+
+        <label class="field">
+          <span>补充标签 <small>回车添加</small></span>
+          <input id="customTag" type="text" placeholder="海报、蓝色、极简">
+        </label>
+        <label class="field">
+          <span>描述 <small>会写入 Eagle 注释</small></span>
+          <textarea id="description" rows="3" placeholder="AI 会在这里生成 2-3 句描述"></textarea>
+        </label>
+
+        <div class="section-heading compact">
+          <div>
+            <div class="step">02</div>
+            <h2>入库设置</h2>
+          </div>
+          <span id="eagleState" class="connection">检测中</span>
+        </div>
+        <label class="field">
+          <span>目标文件夹</span>
+          <select id="folder"><option value="">未分类</option></select>
+        </label>
+        <label class="field">
+          <span>素材名称 <small>会自动缩写，也可以手动改</small></span>
+          <div class="name-row">
+            <input id="itemName" type="text" placeholder="给这张图起个容易搜索的名字">
+            <button id="autoNameButton" class="button secondary compact-button" type="button">自动</button>
+          </div>
+        </label>
+
+        <button id="saveButton" class="button primary" disabled>
+          <span>保存并同步标签</span><span>→</span>
+        </button>
+        <div id="saveStatus" class="save-status" aria-live="polite"></div>
+      </section>
+    </main>
+  </div>
+  <script src="review.js"></script>
+</body>
+</html>
