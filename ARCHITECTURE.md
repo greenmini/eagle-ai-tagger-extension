@@ -104,11 +104,13 @@ EAGLE_REQUEST→ eagleRequest()        代理 Eagle 本地 API
 - 标签管理：AI 生成 + 手动添加 + Eagle 联想 datalist
 - 重复检测：本地指纹 + Eagle API 查询
 - 新标签确认：>3 个新标签时二次确认
+- 网站禁用：禁用站点不显示悬停工具栏，也不响应快捷键 / 右键打开面板
 
 **消息监听：**
 ```
 SHOW_EAGLE_AI_PANEL  → 展开面板
 GET_EAGLE_AI_TARGET_IMAGE → 返回最近悬停/最大图片
+GET_DISABLED_SITE_STATE → 查询当前站点是否禁用
 ```
 
 **事件监听：**
@@ -191,6 +193,7 @@ GET_EAGLE_AI_TARGET_IMAGE → 返回最近悬停/最大图片
 | `tagLanguage` | `"zh"` \| `"en"` | 标签语言 |
 | `tagCount` | number | 标签数量（10-15） |
 | `customPrompt` | string | 自定义 prompt |
+| `disabledSites` | string[] | 禁用网站域名列表，支持子域名匹配 |
 | `usageStats` | object | `{ inputTokens, outputTokens, processedImages, apiCalls }` |
 | `savedFingerprints` | object | 已保存图片的哈希指纹（去重用） |
 

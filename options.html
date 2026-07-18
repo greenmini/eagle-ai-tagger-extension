@@ -59,6 +59,10 @@
         <span>自定义提示词 <small>留空使用内置提示词</small></span>
         <textarea id="customPrompt" rows="4" placeholder="例如：优先生成设计风格、材质和配色相关的标签"></textarea>
       </label>
+      <label class="field">
+        <span>禁用网站 <small>每行一个域名；会自动匹配子域名。适合视频站、办公站等不想弹工具条的网站</small></span>
+        <textarea id="disabledSites" rows="5" placeholder="youtube.com&#10;bilibili.com&#10;netflix.com"></textarea>
+      </label>
       <button class="button primary" type="submit"><span>保存设置</span><span>✓</span></button>
       <div id="formStatus" class="save-status"></div>
     </form>

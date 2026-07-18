@@ -9,6 +9,16 @@ document.querySelector("#settingsButton").addEventListener("click", () => {
 (async () => {
   try {
     const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
+    const disabledState = await chrome.runtime.sendMessage({
+      type: "GET_DISABLED_SITE_STATE",
+      url: tab?.url || ""
+    });
+    if (disabledState?.disabled) {
+      statusEl.textContent = `当前网站已禁用：${disabledState.host}`;
+      emptyEl.textContent = "如需启用，请打开设置，从「禁用网站」列表中移除该域名。";
+      emptyEl.classList.remove("hidden");
+      return;
+    }
     const [{ result }] = await chrome.scripting.executeScript({
       target: { tabId: tab.id },
       files: ["content.js"]

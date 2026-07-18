@@ -4,7 +4,22 @@ const defaults = {
   apiKey: "",
   tagLanguage: "zh",
   tagCount: 12,
-  customPrompt: ""
+  customPrompt: "",
+  disabledSites: [
+    "youtube.com",
+    "youtu.be",
+    "bilibili.com",
+    "iqiyi.com",
+    "youku.com",
+    "v.qq.com",
+    "tencentvideo.com",
+    "douyin.com",
+    "kuaishou.com",
+    "netflix.com",
+    "disneyplus.com",
+    "hulu.com",
+    "primevideo.com"
+  ]
 };
 
 const form = document.querySelector("#settingsForm");
@@ -41,7 +56,7 @@ providerPreset.addEventListener("change", () => {
   const settings = await chrome.storage.local.get({ ...defaults, usageStats: emptyStats });
   for (const [key, value] of Object.entries(settings)) {
     const input = document.querySelector(`#${key}`);
-    if (input) input.value = value;
+    if (input) input.value = Array.isArray(value) ? value.join("\n") : value;
   }
   providerPreset.value = presetFromEndpoint(settings.aiEndpoint);
   document.querySelector("#keyHint").textContent = keyHintFromEndpoint(settings.aiEndpoint);
@@ -75,7 +90,8 @@ form.addEventListener("submit", async event => {
     aiModel: document.querySelector("#aiModel").value.trim(),
     tagLanguage: document.querySelector("#tagLanguage").value,
     tagCount: Number(document.querySelector("#tagCount").value),
-    customPrompt: document.querySelector("#customPrompt").value.trim()
+    customPrompt: document.querySelector("#customPrompt").value.trim(),
+    disabledSites: normalizeDisabledSites(document.querySelector("#disabledSites").value)
   };
   try {
     let endpointValue = normalizeChatEndpoint(settings.aiEndpoint);
@@ -103,6 +119,7 @@ form.addEventListener("submit", async event => {
     return;
   }
   await chrome.storage.local.set(settings);
+  document.querySelector("#disabledSites").value = settings.disabledSites.join("\n");
   statusEl.textContent = "设置已保存";
   statusEl.className = "save-status success";
   setTimeout(() => { statusEl.textContent = ""; }, 1800);
@@ -147,4 +164,20 @@ function validateEndpointAndKey(endpoint, apiKey) {
     return "小米 Token Plan API Key 应以 tp- 开头，请检查是否复制完整。";
   }
   return "";
+}
+
+function normalizeDisabledSites(sites = []) {
+  return [...new Set(
+    (Array.isArray(sites) ? sites : String(sites).split(/[\n,，\s]+/))
+      .map(normalizeSiteRule)
+      .filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b));
+}
+
+function normalizeSiteRule(value) {
+  let rule = String(value || "").trim().toLowerCase();
+  if (!rule || rule.startsWith("#")) return "";
+  rule = rule.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+  rule = rule.replace(/^\*\./, "").replace(/:\d+$/, "");
+  return rule;
 }

@@ -1,4 +1,20 @@
 (() => {
+  const DEFAULT_DISABLED_SITES = [
+    "youtube.com",
+    "youtu.be",
+    "bilibili.com",
+    "iqiyi.com",
+    "youku.com",
+    "v.qq.com",
+    "tencentvideo.com",
+    "douyin.com",
+    "kuaishou.com",
+    "netflix.com",
+    "disneyplus.com",
+    "hulu.com",
+    "primevideo.com"
+  ];
+
   if (globalThis.__eagleAiPanelInstalled) {
     globalThis.__eagleAiPanelReady = true;
     return;
@@ -21,21 +37,34 @@
   let itemNameTouched = false;
   let autoCloseTimer = null;
   let newTagsConfirmed = false;
+  let siteDisabled = isHostDisabled(location.hostname, DEFAULT_DISABLED_SITES);
+  let disabledSites = [...DEFAULT_DISABLED_SITES];
+
+  refreshDisabledSiteState();
+  chrome.storage.onChanged.addListener(changes => {
+    if (changes.disabledSites) refreshDisabledSiteState();
+  });
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "SHOW_EAGLE_AI_PANEL") {
+      if (siteDisabled) {
+        sendResponse?.({ ok: false, error: "当前网站已禁用 Eagle AI 图片助手。" });
+        return;
+      }
       showPanel(message.payload);
       return;
     }
     if (message?.type === "GET_EAGLE_AI_TARGET_IMAGE") {
       sendResponse({
-        ok: true,
+        ok: !siteDisabled,
+        disabled: siteDisabled,
         payload: lastPointedImage || getBestPageImage()
       });
       return;
     }
   });
   document.addEventListener("pointerover", event => {
+    if (siteDisabled) return;
     if (isFromExtensionUi(event)) return;
     const img = event.target?.closest?.("img");
     const payload = imagePayloadFromElement(img);
@@ -45,6 +74,7 @@
     }
   }, true);
   document.addEventListener("click", event => {
+    if (siteDisabled) return;
     if (isFromExtensionUi(event)) return;
     const img = event.target?.closest?.("img");
     const payload = imagePayloadFromElement(img);
@@ -57,18 +87,35 @@
     }
   }, true);
   document.addEventListener("pointerout", event => {
+    if (siteDisabled) return;
     if (isFromExtensionUi(event)) return;
     const img = event.target?.closest?.("img");
     if (img && img === quickTarget) hideQuickToolbarSoon(260);
   }, true);
-  document.addEventListener("scroll", () => updateQuickToolbarPosition(), true);
-  window.addEventListener("resize", () => updateQuickToolbarPosition());
+  document.addEventListener("scroll", () => {
+    if (!siteDisabled) updateQuickToolbarPosition();
+  }, true);
+  window.addEventListener("resize", () => {
+    if (!siteDisabled) updateQuickToolbarPosition();
+  });
   document.addEventListener("dragstart", event => {
+    if (siteDisabled) return;
     if (isFromExtensionUi(event)) return;
     const img = event.target?.closest?.("img");
     const payload = imagePayloadFromElement(img);
     if (payload) lastPointedImage = payload;
   }, true);
+
+  async function refreshDisabledSiteState() {
+    const result = await safeRuntimeMessage({
+      type: "GET_DISABLED_SITE_STATE",
+      url: location.href
+    });
+    if (!result?.ok) return;
+    disabledSites = normalizeDisabledSites(result.disabledSites || DEFAULT_DISABLED_SITES);
+    siteDisabled = Boolean(result.disabled);
+    if (siteDisabled) hideQuickToolbar();
+  }
 
   function showPanel(payload, autoAnalyze = true) {
     imageData = payload;
@@ -350,6 +397,8 @@
             <label class="field"><span>标签语言</span><select id="settingLanguage"><option value="zh">简体中文</option><option value="en">English</option></select></label>
             <label class="field"><span>标签数</span><input id="settingCount" type="number" min="10" max="15"></label>
           </div>
+          <label class="field"><span>禁用网站 <small>每行一个域名；匹配子域名，适合视频站</small></span><textarea id="settingDisabledSites" rows="3" placeholder="youtube.com&#10;bilibili.com"></textarea></label>
+          <button id="toggleCurrentSite" class="outline compact" type="button">禁用当前网站</button>
           <button id="saveSettings" class="save"><span>保存设置</span><span aria-hidden="true">✓</span></button>
           <button id="testConnection" class="outline">测试 API 连接</button>
           <div id="settingsStatus" class="save-status"></div>
@@ -369,7 +418,8 @@
       tagSuggestions: $("#eagleTagSuggestions"), tagCount: $("#tagCount"),
       tagGovernance: $("#tagGovernance"),
       reviewReused: $("#reviewReused"), reviewNew: $("#reviewNew"),
-      reviewCustom: $("#reviewCustom"), reviewRisk: $("#reviewRisk")
+      reviewCustom: $("#reviewCustom"), reviewRisk: $("#reviewRisk"),
+      disabledSites: $("#settingDisabledSites"), toggleCurrentSite: $("#toggleCurrentSite")
     };
     $("#close").addEventListener("click", () => closePanel());
     $("#minimize").addEventListener("click", () => host.classList.toggle("eai-minimized"));
@@ -393,6 +443,7 @@
     $("#saveSettings").addEventListener("click", saveSettings);
     $("#testConnection").addEventListener("click", testConnection);
     $("#resetStats").addEventListener("click", resetStats);
+    $("#toggleCurrentSite").addEventListener("click", toggleCurrentSiteInSettings);
     $("#autoName").addEventListener("click", () => {
       const generated = suggestNameFromCurrentState();
       applyAutoName(generated, true);
@@ -420,7 +471,8 @@
     const settings = await safeStorageGet({
       aiEndpoint: "https://api.openai.com/v1/chat/completions",
       aiModel: "gpt-4.1-mini", apiKey: "", tagLanguage: "zh", tagCount: 12,
-      usageStats: { inputTokens: 0, outputTokens: 0, processedImages: 0, apiCalls: 0 }
+      usageStats: { inputTokens: 0, outputTokens: 0, processedImages: 0, apiCalls: 0 },
+      disabledSites: DEFAULT_DISABLED_SITES
     });
     const shadow = host.shadowRoot;
     shadow.querySelector("#settingEndpoint").value = settings.aiEndpoint;
@@ -430,6 +482,8 @@
     shadow.querySelector("#settingCount").value = settings.tagCount;
     shadow.querySelector("#settingPreset").value = presetFromEndpoint(settings.aiEndpoint);
     shadow.querySelector("#settingKeyHint").textContent = keyHintFromEndpoint(settings.aiEndpoint);
+    elements.disabledSites.value = normalizeDisabledSites(settings.disabledSites || DEFAULT_DISABLED_SITES).join("\n");
+    updateCurrentSiteToggle();
     renderStats(settings.usageStats);
     elements.settingsStatus.textContent = "";
   }
@@ -480,10 +534,36 @@
       aiEndpoint, apiKey,
       aiModel,
       tagLanguage: shadow.querySelector("#settingLanguage")?.value || "zh",
-      tagCount: Number(shadow.querySelector("#settingCount")?.value || 12)
+      tagCount: Number(shadow.querySelector("#settingCount")?.value || 12),
+      disabledSites: normalizeDisabledSites(elements.disabledSites?.value || "")
     });
+    await refreshDisabledSiteState();
+    updateCurrentSiteToggle();
     elements.settingsStatus.textContent = "设置已保存";
     elements.settingsStatus.className = "save-status success";
+  }
+
+  async function toggleCurrentSiteInSettings() {
+    const host = normalizeSiteRule(location.hostname);
+    if (!host || !elements.disabledSites) return;
+    const sites = normalizeDisabledSites(elements.disabledSites.value || "");
+    const next = isHostDisabled(host, sites)
+      ? sites.filter(site => !(host === site || host.endsWith(`.${site}`)))
+      : [...sites, host];
+    elements.disabledSites.value = normalizeDisabledSites(next).join("\n");
+    await safeStorageSet({ disabledSites: normalizeDisabledSites(next) });
+    await refreshDisabledSiteState();
+    updateCurrentSiteToggle();
+    elements.settingsStatus.textContent = siteDisabled ? "当前网站已禁用，刷新后将保持安静。" : "当前网站已启用。";
+    elements.settingsStatus.className = "save-status success";
+  }
+
+  function updateCurrentSiteToggle() {
+    if (!elements.toggleCurrentSite) return;
+    const host = normalizeSiteRule(location.hostname);
+    const sites = normalizeDisabledSites(elements.disabledSites?.value || disabledSites);
+    const disabled = isHostDisabled(host, sites);
+    elements.toggleCurrentSite.textContent = disabled ? `启用当前网站（${host}）` : `禁用当前网站（${host}）`;
   }
 
   async function testConnection() {
@@ -587,7 +667,9 @@
     elements.description.value = result.description || "";
     applyAutoName(result.name || suggestNameFromCurrentState(), false);
     checkDuplicate(false);
-    elements.analysisStatus.textContent = "点选要同步到 Eagle 的标签";
+    elements.analysisStatus.textContent = result.timings?.totalMs
+      ? `点选要同步到 Eagle 的标签 · 用时 ${formatMs(result.timings.totalMs)}`
+      : "点选要同步到 Eagle 的标签";
     elements.analysisStatus.className = "eai-status";
   }
 
@@ -771,6 +853,33 @@
     if (!autoCloseTimer) return;
     clearTimeout(autoCloseTimer);
     autoCloseTimer = null;
+  }
+
+  function normalizeDisabledSites(sites = []) {
+    return [...new Set(
+      (Array.isArray(sites) ? sites : String(sites).split(/[\n,，\s]+/))
+        .map(normalizeSiteRule)
+        .filter(Boolean)
+    )].sort((a, b) => a.localeCompare(b));
+  }
+
+  function normalizeSiteRule(value) {
+    let rule = String(value || "").trim().toLowerCase();
+    if (!rule || rule.startsWith("#")) return "";
+    rule = rule.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+    rule = rule.replace(/^\*\./, "").replace(/:\d+$/, "");
+    return rule;
+  }
+
+  function isHostDisabled(host, sites) {
+    const cleanHost = normalizeSiteRule(host);
+    if (!cleanHost) return false;
+    return normalizeDisabledSites(sites).some(rule => cleanHost === rule || cleanHost.endsWith(`.${rule}`));
+  }
+
+  function formatMs(ms) {
+    const value = Number(ms) || 0;
+    return value >= 1000 ? `${(value / 1000).toFixed(1)}s` : `${Math.round(value)}ms`;
   }
 
   async function checkDuplicate(showCleanState = true) {
@@ -960,7 +1069,7 @@
       .save{width:100%;min-height:42px;margin-top:auto;padding:11px 13px;display:flex;align-items:center;justify-content:space-between;border:0;border-radius:12px;background:var(--ink);color:#fff;font-weight:800;cursor:pointer;transition:.16s cubic-bezier(.16,1,.3,1)}.save:hover:not(:disabled){transform:translateY(-1px);box-shadow:0 10px 22px #1113}.save:disabled{opacity:.45;cursor:not-allowed}.save-status{min-height:18px;padding-top:6px;color:var(--muted);font-size:10px;line-height:1.35}.save-status.success{color:#527400}.save-status.error{color:var(--danger)}
       .view-title{display:flex;align-items:center;gap:10px;margin-bottom:12px}.view-title button{width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#fff;cursor:pointer}.view-title h2{margin:3px 0 0;font-size:17px;letter-spacing:-.03em}.settings-row{display:grid;grid-template-columns:1fr 90px;gap:9px}
       .stats-section{margin:0 0 14px;background:linear-gradient(180deg,#fff,#f8faf3)}.stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}.stats-grid>div{display:grid;gap:3px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:11px}.stats-grid strong{font-size:18px;line-height:1;letter-spacing:-.04em}.stats-grid span{font-size:9px;color:var(--muted)}
-      .outline{width:100%;min-height:42px;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:760;cursor:pointer;transition:.16s cubic-bezier(.16,1,.3,1)}.outline:hover{border-color:#b9c1ae}.text-button{min-height:34px;margin-top:9px;border:0;background:transparent;color:var(--muted);font-size:12px;cursor:pointer}
+      .outline{width:100%;min-height:42px;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:760;cursor:pointer;transition:.16s cubic-bezier(.16,1,.3,1)}.outline.compact{min-height:36px;margin-top:7px;padding:8px 10px;font-size:11px}.outline:hover{border-color:#b9c1ae}.text-button{min-height:34px;margin-top:9px;border:0;background:transparent;color:var(--muted);font-size:12px;cursor:pointer}
       button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--green);outline-offset:2px}
       @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.save:hover:not(:disabled){transform:none!important}}
       @media (max-width: 680px),(max-height: 620px){#mainView{height:auto;display:block;overflow:auto}.body{overflow:auto}#mainView .preview-wrap{height:132px}#mainView section{margin-top:12px;display:block;overflow:visible}#mainView .tags{max-height:none;overflow:visible}#mainView textarea{min-height:74px;max-height:none}.save{margin-top:14px}}

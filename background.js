@@ -1,5 +1,20 @@
 const MENU_ID = "eagle-ai-review";
 const TAG_LIBRARY_CACHE_MS = 5 * 60 * 1000;
+const DEFAULT_DISABLED_SITES = [
+  "youtube.com",
+  "youtu.be",
+  "bilibili.com",
+  "iqiyi.com",
+  "youku.com",
+  "v.qq.com",
+  "tencentvideo.com",
+  "douyin.com",
+  "kuaishou.com",
+  "netflix.com",
+  "disneyplus.com",
+  "hulu.com",
+  "primevideo.com"
+];
 const TAG_BLACKLIST = new Set([
   "图片", "素材", "设计", "高清", "无水印", "参考", "灵感", "好看", "漂亮", "图像", "照片",
   "image", "images", "asset", "assets", "design", "hd", "high quality", "reference", "inspiration"
@@ -51,6 +66,7 @@ chrome.runtime.onInstalled.addListener(() => {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   if (info.menuItemId !== MENU_ID || !info.srcUrl) return;
+  if (await isUrlDisabled(info.pageUrl || tab?.url || "")) return;
   const payload = {
     src: info.srcUrl,
     pageUrl: info.pageUrl || tab?.url || "",
@@ -64,6 +80,7 @@ chrome.commands.onCommand.addListener(async command => {
   if (command !== "open-eagle-ai-panel") return;
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab?.id || !/^https?:\/\//i.test(tab.url || "")) return;
+  if (await isUrlDisabled(tab.url || "")) return;
   try {
     await ensureContentUi(tab.id);
     const result = await chrome.tabs.sendMessage(tab.id, { type: "GET_EAGLE_AI_TARGET_IMAGE" });
@@ -87,6 +104,7 @@ chrome.commands.onCommand.addListener(async command => {
 });
 
 async function openImagePanel(tab, payload) {
+  if (await isUrlDisabled(payload?.pageUrl || tab?.url || "")) return;
   await chrome.storage.session.set({ pendingImage: payload });
   try {
     await ensureContentUi(tab.id);
@@ -141,7 +159,61 @@ chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     });
     return true;
   }
+  if (message?.type === "GET_DISABLED_SITE_STATE") {
+    getDisabledSiteState(message.url).then(sendResponse);
+    return true;
+  }
+  if (message?.type === "SET_DISABLED_SITES") {
+    const disabledSites = normalizeDisabledSites(message.sites || []);
+    chrome.storage.local.set({ disabledSites }).then(() => sendResponse({ ok: true, disabledSites }));
+    return true;
+  }
 });
+
+async function getDisabledSiteState(url) {
+  const stored = await chrome.storage.local.get({ disabledSites: DEFAULT_DISABLED_SITES });
+  const disabledSites = normalizeDisabledSites(stored.disabledSites);
+  return {
+    ok: true,
+    disabled: isHostDisabled(urlToHost(url), disabledSites),
+    host: urlToHost(url),
+    disabledSites
+  };
+}
+
+async function isUrlDisabled(url) {
+  return (await getDisabledSiteState(url)).disabled;
+}
+
+function normalizeDisabledSites(sites = []) {
+  return [...new Set(
+    (Array.isArray(sites) ? sites : String(sites).split(/[\n,，\s]+/))
+      .map(normalizeSiteRule)
+      .filter(Boolean)
+  )].sort((a, b) => a.localeCompare(b));
+}
+
+function normalizeSiteRule(value) {
+  let rule = String(value || "").trim().toLowerCase();
+  if (!rule || rule.startsWith("#")) return "";
+  rule = rule.replace(/^https?:\/\//, "").replace(/^www\./, "").replace(/\/.*$/, "");
+  rule = rule.replace(/^\*\./, "").replace(/:\d+$/, "");
+  return rule;
+}
+
+function urlToHost(url) {
+  try {
+    return new URL(url || "").hostname.toLowerCase().replace(/^www\./, "");
+  } catch {
+    return "";
+  }
+}
+
+function isHostDisabled(host, disabledSites) {
+  const cleanHost = normalizeSiteRule(host);
+  if (!cleanHost) return false;
+  return normalizeDisabledSites(disabledSites).some(rule => cleanHost === rule || cleanHost.endsWith(`.${rule}`));
+}
 
 async function testAiConnection(candidate = {}) {
   const startedAt = Date.now();
@@ -153,7 +225,6 @@ async function testAiConnection(candidate = {}) {
     });
     const settings = { ...saved, ...candidate };
     if (!settings.apiKey) throw new Error("请先填写 API Key。");
-    const prompt = promptWithPreference + preferenceHint;
     const endpoint = normalizeChatEndpoint(settings.aiEndpoint);
     const endpointUrl = new URL(endpoint);
     const keyProblem = validateXiaomiCredential(endpointUrl, settings.apiKey);
@@ -196,6 +267,7 @@ async function testAiConnection(candidate = {}) {
 }
 
 async function analyzeImage({ imageUrl, pageTitle = "" }) {
+  const startedAt = Date.now();
   try {
     const settings = await chrome.storage.local.get({
       aiEndpoint: "https://api.openai.com/v1/chat/completions",
@@ -209,10 +281,22 @@ async function analyzeImage({ imageUrl, pageTitle = "" }) {
       return { ok: false, error: "请先在设置中填写 AI API Key。" };
     }
 
+    const endpoint = normalizeChatEndpoint(settings.aiEndpoint);
+    const endpointUrl = new URL(endpoint);
+    const keyProblem = validateXiaomiCredential(endpointUrl, settings.apiKey);
+    if (keyProblem) {
+      return { ok: false, error: keyProblem };
+    }
+    const isXiaomi = endpointUrl.hostname.endsWith("xiaomimimo.com");
     const language = settings.tagLanguage === "en" ? "English" : "简体中文";
     const count = Math.max(10, Math.min(15, Number(settings.tagCount) || 12));
-    const existingTags = await loadExistingTagLibrary();
-    const tagPreferences = await loadTagPreferences();
+    const prepStartedAt = Date.now();
+    const [existingTags, tagPreferences, preparedImageUrl] = await Promise.all([
+      loadExistingTagLibrary(),
+      loadTagPreferences(),
+      isXiaomi ? prepareImageForXiaomi(imageUrl) : Promise.resolve(imageUrl)
+    ]);
+    const prepLatency = Date.now() - prepStartedAt;
     const preferenceHint = buildPreferenceHint(tagPreferences);
     const tagLibraryPrompt = existingTags.length
       ? `\n\n【Eagle 现有标签库】\n${existingTags.slice(0, 120).join(", ")}\n\n标签规则：\n- 优先复用上方现有标签，保持完全相同的写法。\n- 如果现有标签能表达含义，不要创造同义新标签。\n- 只有图片出现现有标签库无法覆盖的重要主体、风格或用途时，才新增少量标签。\n- 最终仍输出 ${count} 个标签，建议至少 70% 来自现有标签库。`
@@ -228,14 +312,6 @@ async function analyzeImage({ imageUrl, pageTitle = "" }) {
     const promptWithPreference = settings.customPrompt
       ? `${settings.customPrompt}\n另外生成一个简短素材名称，适合写入 Eagle 文件名。${tagLibraryPrompt}\n只返回合法 JSON，不要 Markdown。格式：{"name":"简短素材名","description":"图片描述","tags":["关键词1","关键词2"]}`
       : defaultPrompt;
-    const endpoint = normalizeChatEndpoint(settings.aiEndpoint);
-    const endpointUrl = new URL(endpoint);
-    const keyProblem = validateXiaomiCredential(endpointUrl, settings.apiKey);
-    if (keyProblem) {
-      return { ok: false, error: keyProblem };
-    }
-    const isXiaomi = endpointUrl.hostname.endsWith("xiaomimimo.com");
-    const preparedImageUrl = isXiaomi ? await prepareImageForXiaomi(imageUrl) : imageUrl;
     const body = {
       model: settings.aiModel,
       messages: [{
@@ -264,6 +340,7 @@ async function analyzeImage({ imageUrl, pageTitle = "" }) {
     }
 
     await incrementUsageStats({ apiCalls: 1 });
+    const aiStartedAt = Date.now();
     const response = await fetch(endpoint, {
       method: "POST",
       headers: {
@@ -294,7 +371,13 @@ async function analyzeImage({ imageUrl, pageTitle = "" }) {
       tagMeta: tagResult.meta,
       tagStats: tagResult.stats,
       description: String(parsed.description || "").trim(),
-      name: normalizeAssetName(parsed.name || "")
+      name: normalizeAssetName(parsed.name || ""),
+      latency: Date.now() - startedAt,
+      timings: {
+        prepareMs: prepLatency,
+        aiMs: Date.now() - aiStartedAt,
+        totalMs: Date.now() - startedAt
+      }
     };
   } catch (error) {
     return { ok: false, error: error.message || "AI 识别失败。" };
