@@ -43,6 +43,11 @@ providerPreset.addEventListener("change", () => {
       endpoint: "https://api.openai.com/v1/chat/completions",
       model: "gpt-4.1-mini",
       hint: "密钥只保存在本机 Chrome"
+    },
+    relay_65535: {
+      endpoint: "https://api2-cn.65535.space/v1/chat/completions",
+      model: "gpt-5.4-mini",
+      hint: "中转站无法抓取网页图片链接，插件会自动转为 base64 上传；推荐 gpt-5.4-mini"
     }
   };
   const preset = presets[providerPreset.value];
@@ -129,6 +134,8 @@ function normalizeChatEndpoint(value) {
   const endpoint = String(value || "").trim().replace(/\/+$/, "");
   if (/\/chat\/completions$/i.test(endpoint)) return endpoint;
   if (/\/v1$/i.test(endpoint)) return `${endpoint}/chat/completions`;
+  // 只填了裸域名（如 https://api2-cn.65535.space）时自动补全标准路径
+  if (/^https?:\/\/[^/]+$/i.test(endpoint)) return `${endpoint}/v1/chat/completions`;
   return endpoint;
 }
 
@@ -138,6 +145,7 @@ function presetFromEndpoint(value) {
     if (host === "api.xiaomimimo.com") return "xiaomi_paygo";
     if (host === "token-plan-cn.xiaomimimo.com") return "xiaomi_token_plan";
     if (host === "api.openai.com") return "openai";
+    if (host === "api2-cn.65535.space") return "relay_65535";
   } catch {}
   return "custom";
 }
@@ -146,6 +154,7 @@ function keyHintFromEndpoint(value) {
   const preset = presetFromEndpoint(value);
   if (preset === "xiaomi_paygo") return "按量付费请使用 sk- 开头的 Key";
   if (preset === "xiaomi_token_plan") return "Token Plan 请使用 tp- 开头的 Key";
+  if (preset === "relay_65535") return "中转站无法抓取网页图片链接，插件会自动转为 base64 上传";
   return "密钥只保存在本机 Chrome";
 }
 

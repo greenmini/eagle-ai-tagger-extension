@@ -1,4 +1,7 @@
 const MENU_ID = "eagle-ai-review";
+const BATCH_MENU_ID = "eagle-ai-batch";
+const VIDEO_MENU_ID = "eagle-ai-video";
+const TOGGLE_SITE_MENU_ID = "eagle-ai-toggle-site";
 const TAG_LIBRARY_CACHE_MS = 5 * 60 * 1000;
 const DEFAULT_DISABLED_SITES = [
   "youtube.com",
@@ -54,26 +57,62 @@ const TAG_SYNONYMS = new Map([
 ]);
 let tagLibraryCache = { at: 0, tags: [] };
 
-chrome.runtime.onInstalled.addListener(() => {
+chrome.runtime.onInstalled.addListener(createContextMenus);
+chrome.runtime.onStartup.addListener(createContextMenus);
+
+function createContextMenus() {
   chrome.contextMenus.removeAll(() => {
     chrome.contextMenus.create({
       id: MENU_ID,
-      title: "用 AI 打标签并保存到 Eagle",
+      title: "AI 识别并保存到 Eagle",
       contexts: ["image"]
     });
+    chrome.contextMenus.create({
+      id: BATCH_MENU_ID,
+      title: "批量整理本页图片到 Eagle",
+      contexts: ["page"]
+    });
+    chrome.contextMenus.create({
+      id: VIDEO_MENU_ID,
+      title: "保存视频到 Eagle（不识别）",
+      contexts: ["video"]
+    });
+    chrome.contextMenus.create({
+      id: TOGGLE_SITE_MENU_ID,
+      title: "禁用 / 启用此网站的悬浮识别按钮",
+      contexts: ["page", "image", "video"]
+    });
   });
-});
+}
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
+  if (info.menuItemId === TOGGLE_SITE_MENU_ID) {
+    await toggleSiteDisabled(tab?.url || info.pageUrl || "");
+    return;
+  }
+  if (info.menuItemId === VIDEO_MENU_ID) {
+    await saveVideoFromContext(info, tab);
+    return;
+  }
+  if (info.menuItemId === BATCH_MENU_ID) {
+    if (!tab?.id) return;
+    if (await isUrlDisabled(info.pageUrl || tab?.url || "")) return;
+    try {
+      await ensureContentUi(tab.id);
+      await chrome.tabs.sendMessage(tab.id, { type: "SHOW_EAGLE_AI_BATCH" });
+    } catch {}
+    return;
+  }
   if (info.menuItemId !== MENU_ID || !info.srcUrl) return;
-  if (await isUrlDisabled(info.pageUrl || tab?.url || "")) return;
-  const payload = {
+  const fallbackPayload = {
     src: info.srcUrl,
     pageUrl: info.pageUrl || tab?.url || "",
     pageTitle: tab?.title || "",
     capturedAt: Date.now()
   };
-  await openImagePanel(tab, payload);
+  const resolvedPayload = await resolveContextImage(tab, fallbackPayload);
+  // 右键属于用户主动触发：即使本站禁用了悬浮按钮也照常打开识别面板
+  await openImagePanel(tab, resolvedPayload || fallbackPayload, { fallbackToReviewPage: false, force: true });
 });
 
 chrome.commands.onCommand.addListener(async command => {
@@ -103,14 +142,98 @@ chrome.commands.onCommand.addListener(async command => {
   }
 });
 
-async function openImagePanel(tab, payload) {
-  if (await isUrlDisabled(payload?.pageUrl || tab?.url || "")) return;
+async function openImagePanel(tab, payload, options = {}) {
+  if (!options.force && await isUrlDisabled(payload?.pageUrl || tab?.url || "")) return;
   await chrome.storage.session.set({ pendingImage: payload });
   try {
     await ensureContentUi(tab.id);
-    await chrome.tabs.sendMessage(tab.id, { type: "SHOW_EAGLE_AI_PANEL", payload });
+    await chrome.tabs.sendMessage(tab.id, { type: "SHOW_EAGLE_AI_PANEL", payload, force: Boolean(options.force) });
   } catch {
-    await chrome.tabs.create({ url: chrome.runtime.getURL("review.html") });
+    if (options.fallbackToReviewPage !== false) {
+      await chrome.tabs.create({ url: chrome.runtime.getURL("review.html") });
+    }
+  }
+}
+
+async function toggleSiteDisabled(url) {
+  const host = urlToHost(url);
+  if (!host) return;
+  const stored = await chrome.storage.local.get({ disabledSites: [] });
+  const sites = normalizeDisabledSites(stored.disabledSites || []);
+  const wasDisabled = isHostDisabled(host, sites);
+  const next = wasDisabled
+    ? sites.filter(rule => !(host === rule || host.endsWith(`.${rule}`)))
+    : normalizeDisabledSites([...sites, host]);
+  await chrome.storage.local.set({ disabledSites: next });
+  // content-ui 监听 storage.onChanged 会自动刷新本站状态
+  flashBadge(wasDisabled ? "✓" : "禁", wasDisabled ? "#3f7a00" : "#be3c2e");
+}
+
+async function saveVideoFromContext(info, tab) {
+  const pageUrl = info.pageUrl || tab?.url || "";
+  const pageTitle = tab?.title || "";
+  let targetUrl = info.srcUrl || "";
+  if (/^blob:/i.test(targetUrl)) {
+    // 流媒体（blob/m3u8）给不了 Eagle 可下载的地址，退而求其次保存封面
+    targetUrl = "";
+    if (tab?.id) {
+      try {
+        await ensureContentUi(tab.id);
+        const result = await chrome.tabs.sendMessage(tab.id, { type: "RESOLVE_VIDEO_POSTER", src: info.srcUrl });
+        if (result?.ok && result.poster) targetUrl = result.poster;
+      } catch {}
+    }
+  }
+  if (!/^https?:\/\//i.test(targetUrl)) {
+    flashBadge("×", "#be3c2e");
+    return;
+  }
+  const name = normalizeAssetName(pageTitle) || videoNameFromUrl(targetUrl) || "网页视频";
+  const result = await eagleRequest("/api/item/addFromURL", {
+    method: "POST",
+    body: JSON.stringify({
+      url: targetUrl,
+      name,
+      website: pageUrl,
+      headers: pageUrl ? { referer: pageUrl } : {}
+    })
+  });
+  flashBadge(result?.ok ? "✓" : "×", result?.ok ? "#3f7a00" : "#be3c2e");
+}
+
+function videoNameFromUrl(url) {
+  try {
+    const part = new URL(url).pathname.split("/").filter(Boolean).pop() || "";
+    return normalizeAssetName(decodeURIComponent(part));
+  } catch { return ""; }
+}
+
+function flashBadge(text, color) {
+  try {
+    chrome.action.setBadgeBackgroundColor({ color });
+    chrome.action.setBadgeText({ text });
+    setTimeout(() => chrome.action.setBadgeText({ text: "" }), 2600);
+  } catch {}
+}
+
+async function resolveContextImage(tab, fallbackPayload) {
+  if (!tab?.id) return fallbackPayload;  try {
+    await ensureContentUi(tab.id);
+    const result = await chrome.tabs.sendMessage(tab.id, {
+      type: "RESOLVE_EAGLE_AI_IMAGE",
+      src: fallbackPayload.src
+    });
+    if (!result?.ok || !result.payload?.src) return fallbackPayload;
+    return {
+      ...fallbackPayload,
+      ...result.payload,
+      src: result.payload.src || fallbackPayload.src,
+      pageUrl: result.payload.pageUrl || fallbackPayload.pageUrl,
+      pageTitle: result.payload.pageTitle || fallbackPayload.pageTitle,
+      capturedAt: Date.now()
+    };
+  } catch {
+    return fallbackPayload;
   }
 }
 
@@ -288,13 +411,17 @@ async function analyzeImage({ imageUrl, pageTitle = "" }) {
       return { ok: false, error: keyProblem };
     }
     const isXiaomi = endpointUrl.hostname.endsWith("xiaomimimo.com");
+    // 官方 OpenAI 能自行抓取图片 URL；中转站/自定义网关通常无法访问外网图片，
+    // 会和小米一样改为本地 fetch + base64 内联。
+    const isOfficialOpenAI = endpointUrl.hostname === "api.openai.com";
+    const needsInlineImage = isXiaomi || !isOfficialOpenAI;
     const language = settings.tagLanguage === "en" ? "English" : "简体中文";
     const count = Math.max(10, Math.min(15, Number(settings.tagCount) || 12));
     const prepStartedAt = Date.now();
     const [existingTags, tagPreferences, preparedImageUrl] = await Promise.all([
       loadExistingTagLibrary(),
       loadTagPreferences(),
-      isXiaomi ? prepareImageForXiaomi(imageUrl) : Promise.resolve(imageUrl)
+      needsInlineImage ? prepareImageAsDataUrl(imageUrl) : Promise.resolve(imageUrl)
     ]);
     const prepLatency = Date.now() - prepStartedAt;
     const preferenceHint = buildPreferenceHint(tagPreferences);
@@ -490,15 +617,17 @@ function normalizeChatEndpoint(value) {
   const endpoint = String(value || "").trim().replace(/\/+$/, "");
   if (/\/chat\/completions$/i.test(endpoint)) return endpoint;
   if (/\/v1$/i.test(endpoint)) return `${endpoint}/chat/completions`;
+  // 只填了裸域名（如 https://api2-cn.65535.space）时自动补全标准路径
+  if (/^https?:\/\/[^/]+$/i.test(endpoint)) return `${endpoint}/v1/chat/completions`;
   return endpoint;
 }
 
-async function prepareImageForXiaomi(imageUrl) {
+async function prepareImageAsDataUrl(imageUrl) {
   const source = String(imageUrl || "").trim();
   if (!source) throw new Error("图片地址为空，无法识别。");
   if (/^data:image\//i.test(source)) return source;
   if (/^blob:/i.test(source)) {
-    throw new Error("这张图片是浏览器临时 blob 地址，小米服务无法直接读取。请尝试右键原始图片，或打开图片原始地址后再识别。");
+    throw new Error("这张图片是浏览器临时 blob 地址，AI 服务无法直接读取。请尝试右键原始图片，或打开图片原始地址后再识别。");
   }
   if (!/^https?:\/\//i.test(source)) return source;
 
@@ -518,7 +647,7 @@ async function prepareImageForXiaomi(imageUrl) {
 
   const blob = await response.blob();
   if (!blob.type.startsWith("image/")) {
-    throw new Error(`当前链接返回的不是图片内容（${blob.type || "未知类型"}），无法交给小米图像识别。`);
+    throw new Error(`当前链接返回的不是图片内容（${blob.type || "未知类型"}），无法交给 AI 图像识别。`);
   }
 
   const preparedBlob = blob.size > 7 * 1024 * 1024
@@ -587,7 +716,10 @@ function humanizeAiHttpError(status, endpointUrl, data = {}, rawText = "") {
     return `API Key 无效或与当前小米方案不匹配。按量付费使用 sk- Key + api.xiaomimimo.com；Token Plan 使用 tp- Key + token-plan-cn.xiaomimimo.com。服务返回：${serverMessage}`;
   }
   if (/param incorrect/i.test(serverMessage || "")) {
-    return `请求参数不被当前服务接受。小米图像识别建议使用模型 mimo-v2.5；插件已尝试把网页图片转为 base64，如果仍失败，通常是模型/套餐不支持当前图像输入或图片格式异常。服务返回：${serverMessage}`;
+    return `请求参数不被当前服务接受。请确认所选模型支持图像输入；插件已尝试把网页图片转为 base64，如果仍失败，通常是模型/套餐不支持当前图像输入或图片格式异常。服务返回：${serverMessage}`;
+  }
+  if (/downloading file/i.test(serverMessage || "")) {
+    return `AI 服务无法下载这张图片的链接。中转站/自建网关通常访问不到外网图片，请在设置中确认插件版本已支持 base64 内联图片，或换用可直接公网访问的图片。服务返回：${serverMessage}`;
   }
   return serverMessage || `AI 请求失败（${status}）`;
 }

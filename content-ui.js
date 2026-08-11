@@ -37,6 +37,9 @@
   let itemNameTouched = false;
   let autoCloseTimer = null;
   let newTagsConfirmed = false;
+  let batchItems = [];
+  let batchRunning = false;
+  let autoScrollState = null;
   let siteDisabled = isHostDisabled(location.hostname, DEFAULT_DISABLED_SITES);
   let disabledSites = [...DEFAULT_DISABLED_SITES];
 
@@ -47,7 +50,7 @@
 
   chrome.runtime.onMessage.addListener((message, _sender, sendResponse) => {
     if (message?.type === "SHOW_EAGLE_AI_PANEL") {
-      if (siteDisabled) {
+      if (siteDisabled && !message.force) {
         sendResponse?.({ ok: false, error: "当前网站已禁用 Eagle AI 图片助手。" });
         return;
       }
@@ -60,6 +63,35 @@
         disabled: siteDisabled,
         payload: lastPointedImage || getBestPageImage()
       });
+      return;
+    }
+    if (message?.type === "RESOLVE_EAGLE_AI_IMAGE") {
+      sendResponse({
+        ok: !siteDisabled,
+        disabled: siteDisabled,
+        payload: findImagePayloadBySrc(message.src) || lastPointedImage || getBestPageImage()
+      });
+      return;
+    }
+    if (message?.type === "SHOW_EAGLE_AI_BATCH") {
+      if (siteDisabled) {
+        sendResponse?.({ ok: false, error: "当前网站已禁用 Eagle AI 图片助手。" });
+        return;
+      }
+      openBatchPanel();
+      sendResponse?.({ ok: true });
+      return;
+    }
+    if (message?.type === "RESOLVE_VIDEO_POSTER") {
+      const target = String(message.src || "");
+      let poster = "";
+      for (const video of document.querySelectorAll("video")) {
+        if (video.currentSrc === target || video.src === target) {
+          poster = video.poster || "";
+          break;
+        }
+      }
+      sendResponse({ ok: true, poster: poster ? upgradeImageSrcForPage(poster) : "" });
       return;
     }
   });
@@ -192,6 +224,33 @@
       return (b.visibleArea || b.imageArea) - (a.visibleArea || a.imageArea);
     });
     return candidates[0].payload;
+  }
+
+  function findImagePayloadBySrc(src) {
+    const target = normalizeImageSrcForCompare(src);
+    if (!target) return null;
+    for (const img of document.images) {
+      const payload = imagePayloadFromElement(img);
+      if (!payload) continue;
+      const candidates = [
+        img.currentSrc,
+        img.src,
+        img.getAttribute("src"),
+        payload.src
+      ].map(normalizeImageSrcForCompare).filter(Boolean);
+      if (candidates.includes(target)) return payload;
+    }
+    return null;
+  }
+
+  function normalizeImageSrcForCompare(src) {
+    const value = String(src || "").trim();
+    if (!value) return "";
+    try {
+      return new URL(value, location.href).href;
+    } catch {
+      return value;
+    }
   }
 
   function showQuickToolbar(img, payload) {
@@ -348,6 +407,7 @@
         <header class="header" id="dragHandle">
           <div><div class="eyebrow">EAGLE IMAGE ASSISTANT</div><h1>整理这张图</h1></div>
           <div class="window-actions">
+            <button id="batchMode" title="批量整理本页图片" aria-label="批量整理本页图片">${icon("grid")}</button>
             <button id="settings" title="AI 设置" aria-label="打开 AI 设置">${icon("settings")}</button>
             <button id="minimize" title="最小化" aria-label="最小化面板">${icon("minimize")}</button>
             <button id="close" title="关闭" aria-label="关闭面板">${icon("close")}</button>
@@ -389,7 +449,7 @@
               <div><strong id="statCalls">0</strong><span>API 调用次数</span></div>
             </div>
           </section>
-          <label class="field"><span>服务预设</span><select id="settingPreset"><option value="custom">自定义 / 保留当前配置</option><option value="xiaomi_paygo">小米 MiMo 按量付费</option><option value="xiaomi_token_plan">小米 MiMo Token Plan</option><option value="openai">OpenAI</option></select></label>
+          <label class="field"><span>服务预设</span><select id="settingPreset"><option value="custom">自定义 / 保留当前配置</option><option value="xiaomi_paygo">小米 MiMo 按量付费</option><option value="xiaomi_token_plan">小米 MiMo Token Plan</option><option value="openai">OpenAI</option><option value="relay_65535">中转站 65535.space</option></select></label>
           <label class="field"><span>API 地址 <small>填 /v1 也会自动补全</small></span><input id="settingEndpoint"></label>
           <label class="field"><span>API Key <small id="settingKeyHint">密钥只保存在本机 Chrome</small></span><input id="settingKey" type="password" placeholder="sk-… / tp-…"></label>
           <label class="field"><span>视觉模型</span><input id="settingModel"></label>
@@ -402,6 +462,23 @@
           <button id="saveSettings" class="save"><span>保存设置</span><span aria-hidden="true">✓</span></button>
           <button id="testConnection" class="outline">测试 API 连接</button>
           <div id="settingsStatus" class="save-status"></div>
+        </div>
+        <div class="body hidden" id="batchView">
+          <div class="view-title"><button id="backFromBatch" aria-label="返回主面板">${icon("back")}</button><div><div class="eyebrow">BATCH</div><h2>批量整理本页图片</h2></div></div>
+          <div class="batch-toolbar">
+            <button id="batchRescan" class="small" type="button">重新扫描</button>
+            <button id="batchAutoScroll" class="small" type="button">自动滚动加载</button>
+            <button id="batchSelectAll" class="small" type="button">全选</button>
+            <button id="batchSelectNone" class="small" type="button">全不选</button>
+            <span id="batchCount" class="count-pill">已选 0 / 0</span>
+          </div>
+          <div class="batch-mode-row">
+            <label class="batch-mode"><input type="radio" name="batchSaveMode" value="ai" checked> AI 识别 + 保存（多任务）</label>
+            <label class="batch-mode"><input type="radio" name="batchSaveMode" value="direct"> 仅保存不识别</label>
+          </div>
+          <div id="batchGrid" class="batch-grid"></div>
+          <button id="batchStart" class="save" type="button"><span>开始批量入库</span><span aria-hidden="true">→</span></button>
+          <div id="batchStatus" class="save-status" aria-live="polite"></div>
         </div>
       </aside>`;
     document.documentElement.append(host);
@@ -419,11 +496,24 @@
       tagGovernance: $("#tagGovernance"),
       reviewReused: $("#reviewReused"), reviewNew: $("#reviewNew"),
       reviewCustom: $("#reviewCustom"), reviewRisk: $("#reviewRisk"),
-      disabledSites: $("#settingDisabledSites"), toggleCurrentSite: $("#toggleCurrentSite")
+      disabledSites: $("#settingDisabledSites"), toggleCurrentSite: $("#toggleCurrentSite"),
+      batchView: $("#batchView"), batchGrid: $("#batchGrid"), batchCount: $("#batchCount"),
+      batchStatus: $("#batchStatus"), batchStart: $("#batchStart"), batchAutoScroll: $("#batchAutoScroll")
     };
     $("#close").addEventListener("click", () => closePanel());
     $("#minimize").addEventListener("click", () => host.classList.toggle("eai-minimized"));
     $("#settings").addEventListener("click", openSettings);
+    $("#batchMode").addEventListener("click", openBatchPanel);
+    $("#backFromBatch").addEventListener("click", () => {
+      stopAutoScroll();
+      elements.batchView.classList.add("hidden");
+      elements.mainView.classList.remove("hidden");
+    });
+    $("#batchRescan").addEventListener("click", () => startBatchScan(true));
+    $("#batchAutoScroll").addEventListener("click", toggleAutoScroll);
+    $("#batchSelectAll").addEventListener("click", () => setAllBatchSelected(true));
+    $("#batchSelectNone").addEventListener("click", () => setAllBatchSelected(false));
+    $("#batchStart").addEventListener("click", startBatchSave);
     $("#backFromSettings").addEventListener("click", () => {
       elements.settingsView.classList.add("hidden");
       elements.mainView.classList.remove("hidden");
@@ -432,7 +522,8 @@
       const presets = {
         xiaomi_paygo: ["https://api.xiaomimimo.com/v1/chat/completions", "mimo-v2.5", "按量付费请使用 sk- 开头的 Key"],
         xiaomi_token_plan: ["https://token-plan-cn.xiaomimimo.com/v1/chat/completions", "mimo-v2.5", "Token Plan 请使用 tp- 开头的 Key"],
-        openai: ["https://api.openai.com/v1/chat/completions", "gpt-4.1-mini"]
+        openai: ["https://api.openai.com/v1/chat/completions", "gpt-4.1-mini"],
+        relay_65535: ["https://api2-cn.65535.space/v1/chat/completions", "gpt-5.4-mini", "中转站无法抓取网页图片链接，插件会自动转为 base64 上传"]
       };
       const preset = presets[event.target.value];
       if (!preset) return;
@@ -606,6 +697,8 @@
     const endpoint = String(value || "").trim().replace(/\/+$/, "");
     if (/\/chat\/completions$/i.test(endpoint)) return endpoint;
     if (/\/v1$/i.test(endpoint)) return `${endpoint}/chat/completions`;
+    // 只填了裸域名（如 https://api2-cn.65535.space）时自动补全标准路径
+    if (/^https?:\/\/[^/]+$/i.test(endpoint)) return `${endpoint}/v1/chat/completions`;
     return endpoint;
   }
 
@@ -615,6 +708,7 @@
       if (host === "api.xiaomimimo.com") return "xiaomi_paygo";
       if (host === "token-plan-cn.xiaomimimo.com") return "xiaomi_token_plan";
       if (host === "api.openai.com") return "openai";
+      if (host === "api2-cn.65535.space") return "relay_65535";
     } catch {}
     return "custom";
   }
@@ -623,6 +717,7 @@
     const preset = presetFromEndpoint(value);
     if (preset === "xiaomi_paygo") return "按量付费请使用 sk- 开头的 Key";
     if (preset === "xiaomi_token_plan") return "Token Plan 请使用 tp- 开头的 Key";
+    if (preset === "relay_65535") return "中转站无法抓取网页图片链接，插件会自动转为 base64 上传";
     return "密钥只保存在本机 Chrome";
   }
 
@@ -844,8 +939,333 @@
     }
   }
 
+  async function openBatchPanel() {
+    if (!host) createPanel();
+    host.style.display = "block";
+    host.classList.remove("eai-minimized");
+    elements.mainView.classList.add("hidden");
+    elements.settingsView.classList.add("hidden");
+    elements.batchView.classList.remove("hidden");
+    loadFolders();
+    startBatchScan();
+  }
+
+  function startBatchScan(manual = false) {
+    const added = addBatchItems(collectPageMedia());
+    if (manual || added === 0) {
+      setBatchStatus(added > 0 ? `新发现 ${added} 张图片/视频` : "没有发现新的图片或视频，可以试试「自动滚动加载」");
+    }
+  }
+
+  function collectPageMedia() {
+    return [...collectPageImages(), ...collectPageVideos()];
+  }
+
+  function collectPageImages() {
+    const found = [];
+    for (const img of document.images) {
+      const payload = imagePayloadFromElement(img);
+      if (!payload) continue;
+      if (payload.width < 120 || payload.height < 120) continue;
+      payload.src = upgradeImageSrcForPage(payload.src);
+      found.push(payload);
+    }
+    return found;
+  }
+
+  function collectPageVideos() {
+    const found = [];
+    for (const video of document.querySelectorAll("video")) {
+      const src = video.currentSrc || video.src || "";
+      const poster = video.poster ? upgradeImageSrcForPage(video.poster) : "";
+      if (!src && !poster) continue;
+      if (src && !/^(https?|blob):/i.test(src)) continue;
+      found.push({
+        kind: "video",
+        src,
+        thumb: poster,
+        alt: video.getAttribute("aria-label") || "",
+        pageUrl: location.href,
+        pageTitle: document.title
+      });
+    }
+    return found;
+  }
+
+  function addBatchItems(payloads) {
+    let added = 0;
+    for (const payload of payloads) {
+      const key = payload.kind === "video"
+        ? `video:${payload.thumb || payload.src}`
+        : batchDedupeKey(payload.src);
+      if (!key || batchItems.some(item => item.key === key)) continue;
+      const item = {
+        key,
+        kind: payload.kind || "image",
+        src: payload.src,
+        thumb: payload.thumb || "",
+        alt: payload.alt || "",
+        pageUrl: payload.pageUrl || location.href,
+        pageTitle: payload.pageTitle || document.title,
+        selected: true,
+        state: "pending",
+        el: null
+      };
+      batchItems.push(item);
+      renderBatchCard(item);
+      added += 1;
+    }
+    updateBatchCount();
+    return added;
+  }
+
+  function renderBatchCard(item) {
+    const card = document.createElement("button");
+    card.type = "button";
+    card.className = "batch-card selected";
+    card.setAttribute("aria-pressed", "true");
+    const thumbUrl = item.kind === "video" ? item.thumb : item.src;
+    if (thumbUrl) {
+      const img = document.createElement("img");
+      img.src = thumbUrl;
+      img.alt = item.alt || (item.kind === "video" ? "网页视频" : "网页图片");
+      img.loading = "lazy";
+      img.referrerPolicy = "no-referrer";
+      card.append(img);
+    } else {
+      const ph = document.createElement("span");
+      ph.className = "batch-video-ph";
+      ph.textContent = "▶ 视频";
+      card.append(ph);
+    }
+    if (item.kind === "video") {
+      const badge = document.createElement("span");
+      badge.className = "batch-video-badge";
+      badge.textContent = "▶";
+      card.append(badge);
+    }
+    const check = document.createElement("span");
+    check.className = "batch-check";
+    check.textContent = "✓";
+    const state = document.createElement("span");
+    state.className = "batch-state";
+    state.textContent = "等待";
+    card.append(check, state);
+    card.addEventListener("click", () => {
+      if (batchRunning) return;
+      item.selected = !item.selected;
+      card.classList.toggle("selected", item.selected);
+      card.setAttribute("aria-pressed", item.selected ? "true" : "false");
+      updateBatchCount();
+    });
+    item.el = card;
+    item.stateEl = state;
+    elements.batchGrid.append(card);
+  }
+
+  function setAllBatchSelected(on) {
+    for (const item of batchItems) {
+      item.selected = on;
+      item.el?.classList.toggle("selected", on);
+      item.el?.setAttribute("aria-pressed", on ? "true" : "false");
+    }
+    updateBatchCount();
+  }
+
+  function updateBatchCount() {
+    const selected = batchItems.filter(item => item.selected).length;
+    elements.batchCount.textContent = `已选 ${selected} / ${batchItems.length}`;
+  }
+
+  function setBatchStatus(text, className = "") {
+    elements.batchStatus.textContent = text;
+    elements.batchStatus.className = `save-status ${className}`.trim();
+  }
+
+  function setBatchItemState(item, state, text) {
+    item.state = state;
+    if (!item.el) return;
+    item.el.classList.toggle("is-busy", state === "analyzing" || state === "saving");
+    item.el.classList.toggle("is-done", state === "done");
+    item.el.classList.toggle("is-error", state === "error");
+    if (item.stateEl) item.stateEl.textContent = text;
+  }
+
+  async function startBatchSave() {
+    if (batchRunning) return;
+    const queue = batchItems.filter(item => item.selected && item.state !== "done");
+    if (!queue.length) {
+      setBatchStatus("没有待处理的图片，请先勾选。", "error");
+      return;
+    }
+    const useAi = host.shadowRoot.querySelector('input[name="batchSaveMode"]:checked')?.value !== "direct";
+    batchRunning = true;
+    stopAutoScroll();
+    elements.batchStart.disabled = true;
+    let done = 0;
+    let failed = 0;
+    const total = queue.length;
+    setBatchStatus(`开始处理 ${total} 张图片${useAi ? "（AI 识别 + 保存）" : "（仅保存）"}…`);
+    const workers = Array.from({ length: Math.min(2, queue.length) }, async () => {
+      while (queue.length) {
+        const item = queue.shift();
+        await processBatchItem(item, useAi);
+        if (item.state === "done") done += 1;
+        else failed += 1;
+        setBatchStatus(`进行中：完成 ${done} · 失败 ${failed} · 剩余 ${queue.length}`);
+      }
+    });
+    await Promise.all(workers);
+    batchRunning = false;
+    elements.batchStart.disabled = false;
+    setBatchStatus(`批量入库结束：成功 ${done} 张，失败 ${failed} 张${failed ? "。失败卡片上会显示原因，可再次点击开始重试" : "。"}`, failed ? "error" : "success");
+  }
+
+  async function processBatchItem(item, useAi) {
+    if (item.kind === "video") {
+      await processBatchVideo(item);
+      return;
+    }
+    let tags = [];
+    let description = "";
+    let name = buildShortName({ alt: item.alt, pageTitle: item.pageTitle, src: item.src });
+    if (useAi) {
+      setBatchItemState(item, "analyzing", "识别中");
+      const result = await safeRuntimeMessage({
+        type: "AI_ANALYZE",
+        payload: { imageUrl: item.src, pageTitle: item.pageTitle }
+      });
+      if (!result?.ok) {
+        setBatchItemState(item, "error", (result?.error || "识别失败").slice(0, 24));
+        return;
+      }
+      tags = (result.tags || []).slice(0, 15);
+      description = result.description || "";
+      name = normalizeAssetName(result.name) || name;
+    }
+    setBatchItemState(item, "saving", "保存中");
+    const payload = {
+      url: item.src,
+      name,
+      website: item.pageUrl,
+      tags,
+      annotation: description,
+      headers: item.pageUrl ? { referer: item.pageUrl } : {}
+    };
+    if (elements.folder?.value) payload.folderId = elements.folder.value;
+    const result = await safeRuntimeMessage({
+      type: "EAGLE_REQUEST",
+      path: "/api/item/addFromURL",
+      options: { method: "POST", body: JSON.stringify(payload) }
+    });
+    if (result?.ok) {
+      await rememberSavedImage(item.src, name, item.pageUrl);
+      setBatchItemState(item, "done", `完成${tags.length ? ` · ${tags.length} 标签` : ""}`);
+    } else {
+      setBatchItemState(item, "error", (result?.error || "保存失败").slice(0, 24));
+    }
+  }
+
+  async function processBatchVideo(item) {
+    // 视频一律跳过 AI 识别；流媒体（blob）给不了可下载地址时改为保存封面
+    let targetUrl = /^https?:\/\//i.test(item.src) ? item.src : "";
+    let savedAsPoster = false;
+    if (!targetUrl && item.thumb) {
+      targetUrl = item.thumb;
+      savedAsPoster = true;
+    }
+    if (!targetUrl) {
+      setBatchItemState(item, "error", "流媒体无封面");
+      return;
+    }
+    setBatchItemState(item, "saving", "保存中");
+    const name = `${buildShortName({ alt: item.alt, pageTitle: item.pageTitle, src: targetUrl })}${savedAsPoster ? " 封面" : ""}`;
+    const payload = {
+      url: targetUrl,
+      name,
+      website: item.pageUrl,
+      tags: [],
+      annotation: "",
+      headers: item.pageUrl ? { referer: item.pageUrl } : {}
+    };
+    if (elements.folder?.value) payload.folderId = elements.folder.value;
+    const result = await safeRuntimeMessage({
+      type: "EAGLE_REQUEST",
+      path: "/api/item/addFromURL",
+      options: { method: "POST", body: JSON.stringify(payload) }
+    });
+    if (result?.ok) {
+      await rememberSavedImage(targetUrl, name, item.pageUrl);
+      setBatchItemState(item, "done", savedAsPoster ? "已存封面" : "已存视频");
+    } else {
+      setBatchItemState(item, "error", (result?.error || "保存失败").slice(0, 24));
+    }
+  }
+
+  function toggleAutoScroll() {
+    if (autoScrollState) {
+      stopAutoScroll("已停止自动滚动。");
+      return;
+    }
+    autoScrollState = { rounds: 0, idle: 0, timer: null, busy: false };
+    elements.batchAutoScroll.classList.add("active");
+    elements.batchAutoScroll.textContent = "停止滚动";
+    setBatchStatus("自动滚动加载中…新图片会自动加入列表，可随时停止");
+    autoScrollState.timer = setInterval(async () => {
+      if (!autoScrollState || autoScrollState.busy) return;
+      autoScrollState.busy = true;
+      window.scrollTo({ top: document.documentElement.scrollHeight, behavior: "instant" });
+      await new Promise(resolve => setTimeout(resolve, 1200));
+      if (!autoScrollState) return;
+      const added = addBatchItems(collectPageMedia());
+      autoScrollState.rounds += 1;
+      autoScrollState.idle = added > 0 ? 0 : autoScrollState.idle + 1;
+      setBatchStatus(`自动滚动中：已收集 ${batchItems.length} 张（本轮 +${added}）`);
+      if (autoScrollState.idle >= 5 || autoScrollState.rounds >= 80) {
+        stopAutoScroll(`自动滚动结束，共收集 ${batchItems.length} 张图片。`);
+      }
+      autoScrollState.busy = false;
+    }, 1800);
+  }
+
+  function stopAutoScroll(message) {
+    if (autoScrollState?.timer) clearInterval(autoScrollState.timer);
+    autoScrollState = null;
+    if (elements.batchAutoScroll) {
+      elements.batchAutoScroll.classList.remove("active");
+      elements.batchAutoScroll.textContent = "自动滚动加载";
+    }
+    if (message) setBatchStatus(message);
+  }
+
+  function isXPlatform() {
+    return /(^|\.)(x|twitter)\.com$/i.test(location.hostname);
+  }
+
+  function upgradeImageSrcForPage(src) {
+    if (!isXPlatform()) return src;
+    try {
+      const url = new URL(src);
+      if (url.hostname === "pbs.twimg.com" && url.searchParams.has("name")) {
+        url.searchParams.set("name", "large");
+        return url.href;
+      }
+    } catch {}
+    return src;
+  }
+
+  function batchDedupeKey(src) {
+    try {
+      const url = new URL(src);
+      if (url.hostname === "pbs.twimg.com") return url.origin + url.pathname;
+      url.hash = "";
+      return url.href;
+    } catch { return String(src || ""); }
+  }
+
   function closePanel() {
     clearAutoCloseTimer();
+    stopAutoScroll();
     if (host) host.style.display = "none";
   }
 
@@ -1025,7 +1445,8 @@
       close: '<path d="M6 6l12 12"></path><path d="M18 6L6 18"></path>',
       back: '<path d="M15 18l-6-6 6-6"></path>',
       download: '<path d="M12 5v10"></path><path d="M8 11l4 4 4-4"></path><path d="M5 19h14"></path>',
-      spark: '<path d="M12 3l1.7 5.1L19 10l-5.3 1.9L12 17l-1.7-5.1L5 10l5.3-1.9L12 3Z"></path><path d="M19 15l.7 2.1L22 18l-2.3.9L19 21l-.7-2.1L16 18l2.3-.9L19 15Z"></path>'
+      spark: '<path d="M12 3l1.7 5.1L19 10l-5.3 1.9L12 17l-1.7-5.1L5 10l5.3-1.9L12 3Z"></path><path d="M19 15l.7 2.1L22 18l-2.3.9L19 21l-.7-2.1L16 18l2.3-.9L19 15Z"></path>',
+      grid: '<rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect>'
     };
     return `<svg ${attrs}>${paths[name] || ""}</svg>`;
   }
@@ -1070,6 +1491,16 @@
       .view-title{display:flex;align-items:center;gap:10px;margin-bottom:12px}.view-title button{width:34px;height:34px;display:grid;place-items:center;border:1px solid var(--line);border-radius:50%;background:#fff;cursor:pointer}.view-title h2{margin:3px 0 0;font-size:17px;letter-spacing:-.03em}.settings-row{display:grid;grid-template-columns:1fr 90px;gap:9px}
       .stats-section{margin:0 0 14px;background:linear-gradient(180deg,#fff,#f8faf3)}.stats-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px;margin-top:9px}.stats-grid>div{display:grid;gap:3px;padding:10px;background:#fff;border:1px solid var(--line);border-radius:11px}.stats-grid strong{font-size:18px;line-height:1;letter-spacing:-.04em}.stats-grid span{font-size:9px;color:var(--muted)}
       .outline{width:100%;min-height:42px;margin-top:8px;padding:10px;border:1px solid var(--line);border-radius:12px;background:#fff;font-weight:760;cursor:pointer;transition:.16s cubic-bezier(.16,1,.3,1)}.outline.compact{min-height:36px;margin-top:7px;padding:8px 10px;font-size:11px}.outline:hover{border-color:#b9c1ae}.text-button{min-height:34px;margin-top:9px;border:0;background:transparent;color:var(--muted);font-size:12px;cursor:pointer}
+      .batch-toolbar{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:9px}.batch-toolbar .small.active{background:var(--ink);color:#fff;border-color:var(--ink)}
+      .batch-mode-row{display:flex;gap:14px;margin:0 0 10px;padding:9px 10px;border:1px solid var(--line);border-radius:11px;background:#fff}.batch-mode{display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:#2a2d27;cursor:pointer}.batch-mode input{width:auto;min-height:0;margin:0;accent-color:var(--green)}
+      .batch-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;max-height:296px;overflow:auto;padding:2px;margin-bottom:10px}.batch-grid::-webkit-scrollbar{width:6px}.batch-grid::-webkit-scrollbar-thumb{background:#d5dbc9;border-radius:999px}
+      .batch-card{position:relative;aspect-ratio:1;border:1px solid var(--line);border-radius:12px;overflow:hidden;background:#fff;cursor:pointer;padding:0;min-height:0}.batch-card img{width:100%;height:100%;object-fit:cover;display:block;background:#eef1e9}
+      .batch-card .batch-check{position:absolute;top:6px;left:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;border:1px solid var(--line);background:#ffffffee;color:transparent;font-size:11px;font-weight:900}
+      .batch-card.selected{border-color:var(--ink);box-shadow:0 0 0 2px var(--acid)}.batch-card.selected .batch-check{background:var(--ink);border-color:var(--ink);color:#fff}
+      .batch-card .batch-state{position:absolute;left:6px;right:6px;bottom:6px;padding:3px 6px;border-radius:999px;background:#14180fcc;color:#fff;font-size:9px;font-weight:700;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .batch-card.is-done .batch-state{background:#476700dd}.batch-card.is-error .batch-state{background:#be3c2edd}.batch-card.is-busy .batch-state{background:#8a5a00dd}
+      .batch-video-badge{position:absolute;top:6px;right:6px;width:20px;height:20px;display:grid;place-items:center;border-radius:50%;background:#14180fcc;color:#fff;font-size:9px}
+      .batch-video-ph{width:100%;height:100%;display:grid;place-items:center;background:#171916;color:#fff;font-size:12px;font-weight:800}
       button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible{outline:2px solid var(--green);outline-offset:2px}
       @media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important;scroll-behavior:auto!important}.save:hover:not(:disabled){transform:none!important}}
       @media (max-width: 680px),(max-height: 620px){#mainView{height:auto;display:block;overflow:auto}.body{overflow:auto}#mainView .preview-wrap{height:132px}#mainView section{margin-top:12px;display:block;overflow:visible}#mainView .tags{max-height:none;overflow:visible}#mainView textarea{min-height:74px;max-height:none}.save{margin-top:14px}}
