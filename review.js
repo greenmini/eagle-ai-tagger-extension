@@ -8,12 +8,17 @@ const sourceEl = document.querySelector("#source");
 const tagsEl = document.querySelector("#tags");
 const analysisStatus = document.querySelector("#analysisStatus");
 const analyzeButton = document.querySelector("#analyzeButton");
+const analysisText = document.querySelector("#analysisText");
+const pixelLoading = document.querySelector("#pixelLoading");
 const saveButton = document.querySelector("#saveButton");
 const saveStatus = document.querySelector("#saveStatus");
 const folderSelect = document.querySelector("#folder");
 const itemNameInput = document.querySelector("#itemName");
 const customTagInput = document.querySelector("#customTag");
 const descriptionInput = document.querySelector("#description");
+const reversePromptInput = document.querySelector("#reversePrompt");
+const copyPromptButton = document.querySelector("#copyPromptButton");
+const copyDescriptionButton = document.querySelector("#copyDescriptionButton");
 const eagleState = document.querySelector("#eagleState");
 const autoNameButton = document.querySelector("#autoNameButton");
 
@@ -21,6 +26,8 @@ document.querySelector("#settingsButton").addEventListener("click", () => chrome
 analyzeButton.addEventListener("click", analyze);
 saveButton.addEventListener("click", saveToEagle);
 autoNameButton.addEventListener("click", () => applyAutoName(suggestNameFromCurrentState(), true));
+copyPromptButton.addEventListener("click", () => copyText(reversePromptInput.value, copyPromptButton, "已复制提示词"));
+copyDescriptionButton.addEventListener("click", () => copyText(descriptionInput.value, copyDescriptionButton, "已复制描述"));
 itemNameInput.addEventListener("input", () => {
   itemNameTouched = normalizeAssetName(itemNameInput.value) !== normalizeAssetName(autoNameValue);
 });
@@ -36,7 +43,7 @@ customTagInput.addEventListener("keydown", event => {
   const stored = await chrome.storage.session.get("pendingImage");
   imageData = stored.pendingImage;
   if (!imageData?.src) {
-    analysisStatus.textContent = "没有收到图片，请回到网页重新选择。";
+    analysisText.textContent = "没有收到图片，请回到网页重新选择。";
     analysisStatus.classList.add("error");
     return;
   }
@@ -44,13 +51,16 @@ customTagInput.addEventListener("keydown", event => {
   sourceEl.textContent = safeHost(imageData.pageUrl);
   autoNameValue = buildShortName(imageData);
   itemNameInput.value = autoNameValue;
-  await Promise.all([loadFolders(), analyze()]);
+  analysisText.textContent = "点「开始识别」分析这张图。识别前不消耗 token。";
+  analysisStatus.className = "status";
+  await loadFolders();
 })();
 
 async function analyze() {
   if (!imageData) return;
   analyzeButton.disabled = true;
-  analysisStatus.textContent = "AI 正在读图并生成标签…";
+  pixelLoading.classList.remove("hidden");
+  analysisText.textContent = "AI 正在读图…";
   analysisStatus.className = "status loading";
   tagsEl.innerHTML = "";
   tagList = [];
@@ -60,14 +70,20 @@ async function analyze() {
   });
   analyzeButton.disabled = false;
   if (!result?.ok) {
-    analysisStatus.textContent = result?.error || "识别失败。";
+    pixelLoading.classList.add("hidden");
+    analysisText.textContent = result?.error || "识别失败。";
     analysisStatus.className = "status error";
     return;
   }
   result.tags.forEach(tag => addTag(tag, true));
   descriptionInput.value = result.description || "";
+  copyDescriptionButton.disabled = !result.description;
+  reversePromptInput.value = result.reversePrompt || "";
+  copyPromptButton.disabled = !result.reversePrompt;
   applyAutoName(result.name || suggestNameFromCurrentState(), false);
-  analysisStatus.textContent = "点选要同步到 Eagle 的标签";
+  analyzeButton.textContent = "重新识别";
+  pixelLoading.classList.add("hidden");
+  analysisText.textContent = "点选要同步到 Eagle 的标签";
   analysisStatus.className = "status";
 }
 
@@ -192,4 +208,22 @@ function normalizeAssetName(value) {
 
 function safeHost(url) {
   try { return new URL(url).hostname; } catch { return "网页图片"; }
+}
+
+async function copyText(text, button, successText) {
+  try {
+    await navigator.clipboard.writeText(String(text || ""));
+    const original = button.textContent;
+    button.textContent = "✓";
+    setTimeout(() => { button.textContent = original; }, 1400);
+    if (analysisText) {
+      analysisText.textContent = successText;
+      analysisStatus.className = "status";
+    }
+  } catch {
+    if (analysisText) {
+      analysisText.textContent = "复制失败，请手动复制。";
+      analysisStatus.className = "status error";
+    }
+  }
 }

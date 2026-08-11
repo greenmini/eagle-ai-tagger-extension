@@ -50,11 +50,16 @@ document.querySelector("#settingsButton").addEventListener("click", () => {
           capturedAt: Date.now()
         };
         await chrome.storage.session.set({ pendingImage: payload });
-        await chrome.scripting.executeScript({
-          target: { tabId: tab.id },
-          files: ["content-ui.js"]
-        });
-        await chrome.tabs.sendMessage(tab.id, { type: "SHOW_EAGLE_AI_PANEL", payload });
+        try {
+          await chrome.scripting.executeScript({
+            target: { tabId: tab.id },
+            files: ["content-ui.js"]
+          });
+          await chrome.tabs.sendMessage(tab.id, { type: "SHOW_EAGLE_AI_PANEL", payload });
+        } catch {
+          // 页面无法注入（如 chrome://、应用商店等）时，回退到独立识别页
+          await chrome.tabs.create({ url: chrome.runtime.getURL("review.html") });
+        }
         window.close();
       });
       gallery.append(button);

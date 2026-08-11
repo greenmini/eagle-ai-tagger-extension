@@ -33,9 +33,9 @@
             <div class="step">01</div>
             <h2>AI 建议</h2>
           </div>
-          <button id="analyzeButton" class="button secondary">重新识别</button>
+          <button id="analyzeButton" class="button primary">开始识别</button>
         </div>
-        <div id="analysisStatus" class="status" aria-live="polite">正在准备 AI 建议…</div>
+        <div id="analysisStatus" class="status" aria-live="polite"><span class="pixel-loading hidden" id="pixelLoading"><span class="px-cell"></span><span class="px-cell"></span><span class="px-cell"></span><span class="px-cell"></span><span class="px-cell"></span><span class="px-cell"></span><span class="px-cell"></span><span class="px-cell"></span><span class="px-cell"></span></span><span id="analysisText">正在准备 AI 建议…</span></div>
         <div id="tags" class="tags"></div>
 
         <label class="field">
@@ -43,8 +43,18 @@
           <input id="customTag" type="text" placeholder="海报、蓝色、极简">
         </label>
         <label class="field">
+          <span>反推提示词 <small>可直接复制进生图工具</small></span>
+          <div class="name-row">
+            <textarea id="reversePrompt" rows="2" readonly placeholder="识别后会生成可复用的生图提示词"></textarea>
+            <button id="copyPromptButton" class="button secondary compact-button" type="button" disabled>复制</button>
+          </div>
+        </label>
+        <label class="field">
           <span>描述 <small>会写入 Eagle 注释</small></span>
-          <textarea id="description" rows="3" placeholder="AI 会在这里生成 2-3 句描述"></textarea>
+          <div class="name-row">
+            <textarea id="description" rows="3" placeholder="AI 会在这里生成 2-3 句描述"></textarea>
+            <button id="copyDescriptionButton" class="button secondary compact-button" type="button" disabled>复制</button>
+          </div>
         </label>
 
         <div class="section-heading compact">

@@ -60,6 +60,10 @@
         <span>自定义提示词 <small>留空使用内置提示词</small></span>
         <textarea id="customPrompt" rows="4" placeholder="例如：优先生成设计风格、材质和配色相关的标签"></textarea>
       </label>
+      <section class="field prompt-dimensions">
+        <span>识别维度 <small>AI 会按勾选顺序写入 Eagle 描述</small></span>
+        <div id="visualPromptSections" class="check-grid"></div>
+      </section>
       <label class="field">
         <span>禁用网站 <small>每行一个域名；会自动匹配子域名。适合视频站、办公站等不想弹工具条的网站</small></span>
         <textarea id="disabledSites" rows="5" placeholder="youtube.com&#10;bilibili.com&#10;netflix.com"></textarea>
@@ -67,6 +71,111 @@
       <button class="button primary" type="submit"><span>保存设置</span><span>✓</span></button>
       <div id="formStatus" class="save-status"></div>
     </form>
+    <section class="options-generate">
+      <div class="section-heading"><div><div class="step">01</div><h2>生图配置（独立）</h2></div></div>
+      <p class="intro">视觉识别与生图是两套独立服务，分开配置。生图只需 OpenAI 兼容的 <code>/v1/images/generations</code> 端点；如果你的中转站同时提供视觉识别模型，仍请用上方「AI 服务」配置识别，不要混用。</p>
+      <label class="field">
+        <span>生图 API 地址 <small>如 https://task-api-1-cn.65535.space</small></span>
+        <input id="imageEndpoint" type="url" placeholder="https://…/v1 或 /v1/images/generations">
+      </label>
+      <label class="field">
+        <span>生图 API Key</span>
+        <input id="imageKey" type="password" autocomplete="off" placeholder="sk-…">
+      </label>
+      <div class="field-row">
+        <label class="field">
+          <span>生图模型</span>
+          <input id="imageModel" type="text" placeholder="gpt-image-2-lite">
+        </label>
+        <label class="field">
+          <span>尺寸</span>
+          <select id="imageSize">
+            <option value="1024x1024">1:1 方图 (1024)</option>
+            <option value="1152x896">4:3 横图 (1152×896)</option>
+            <option value="1216x832">3:2 横图 (1216×832)</option>
+            <option value="1792x1024">16:9 宽屏 (1792)</option>
+            <option value="1024x1792">9:16 竖屏 (1792)</option>
+            <option value="896x1152">3:4 竖图 (1152×896)</option>
+            <option value="832x1216">2:3 竖图 (1216×832)</option>
+          </select>
+        </label>
+      </div>
+      <button id="testImageConnection" class="button secondary" type="button">测试生图连接</button>
+      <div id="imageFormStatus" class="save-status"></div>
+    </section>
+    <section class="options-assets">
+      <div class="section-heading">
+        <div><div class="step">02</div><h2>我的资产</h2></div>
+        <button id="exportAssetsButton" class="button secondary" type="button">导出 JSON</button>
+      </div>
+      <p class="intro">关键词册（右键划词收藏）、提示词册（反推/变体收藏）、色卡册（提取色卡收藏）全部保存在本机 Chrome 存储中。</p>
+      <div class="asset-tabs">
+        <button type="button" class="asset-tab active" data-kind="keywords">关键词册 <b id="countKeywords">0</b></button>
+        <button type="button" class="asset-tab" data-kind="prompts">提示词册 <b id="countPrompts">0</b></button>
+        <button type="button" class="asset-tab" data-kind="palettes">色卡册 <b id="countPalettes">0</b></button>
+      </div>
+      <div id="assetList" class="asset-list"></div>
+      <div id="assetEmpty" class="asset-empty hidden">暂无内容。用「收藏选中文字到关键词册」、反推面板里的「收藏到提示词册」或「提取色卡」来积累资产。</div>
+    </section>
+    <section class="options-assets">
+      <div class="section-heading">
+        <div><div class="step">03</div><h2>操作历史</h2></div>
+        <button id="clearHistoryButton" class="button secondary" type="button">清空</button>
+      </div>
+      <p class="intro">本机最近 500 条操作记录（识别 / 变体 / 色卡 / 生图 / 保存），自动清理旧的。</p>
+      <div class="history-filters">
+        <select id="historyType">
+          <option value="">全部类型</option>
+          <option value="analyze">识别</option>
+          <option value="variations">变体</option>
+          <option value="palette">色卡</option>
+          <option value="generate">生图</option>
+          <option value="save">保存</option>
+        </select>
+        <select id="historyStatus">
+          <option value="">全部状态</option>
+          <option value="success">成功</option>
+          <option value="error">失败</option>
+        </select>
+      </div>
+      <div id="historyList" class="history-list"></div>
+      <div id="historyEmpty" class="asset-empty hidden">暂无操作记录。完成一次识别、变体、色卡、生图或保存后这里会出现记录。</div>
+    </section>
+    <section class="options-assets">
+      <div class="section-heading">
+        <div><div class="step">04</div><h2>本地资产</h2></div>
+      </div>
+      <p class="intro">生成图片保存到「下载/EagleAI生成/年月/」目录，图片+同名 json 元数据成对落盘。相册 HTML 可离线浏览全部资产。</p>
+      <div class="stats-grid" style="margin-bottom:12px">
+        <div><strong id="localAssetCount">0</strong><span>本地资产</span></div>
+        <div><strong id="localAssetTags">0</strong><span>不重复关键词</span></div>
+      </div>
+      <div class="local-buttons">
+        <button id="openGalleryButton" class="button secondary" type="button">打开相册</button>
+        <button id="refreshGalleryButton" class="button secondary" type="button">刷新相册</button>
+      </div>
+      <div id="localAssetStatus" class="save-status"></div>
+    </section>
+    <section class="options-assets">
+      <div class="section-heading">
+        <div><div class="step">05</div><h2>知识库</h2></div>
+      </div>
+      <p class="intro">关键词与提示词的词云可视化和 Obsidian 式双向链接。</p>
+      <div class="gbanner">
+        <button id="kwTabCloud" type="button" class="asset-tab active">词云</button>
+        <button id="kwTabLinks" type="button" class="asset-tab">反链网络</button>
+      </div>
+      <div id="kwCloudView">
+        <div id="kwCloud" class="kw-cloud"></div>
+        <div id="kwCloudEmpty" class="asset-empty">暂无关键词和提示词数据。用「收藏选中文字」积累关键词，用反推/变体生成提示词。</div>
+      </div>
+      <div id="kwLinkView" class="hidden">
+        <div class="kw-link-panel">
+          <input id="kwLinkSearch" type="text" placeholder="输入关键词或提示词搜索…">
+          <div id="kwLinkResults" class="kw-link-results"></div>
+        </div>
+      </div>
+    </section>
   </main>
   <script src="options.js"></script>
 </body>

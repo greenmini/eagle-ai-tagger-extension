@@ -32,7 +32,7 @@ eagle-ai-tagger-extension/
 
 | 字段 | 说明 |
 |------|------|
-| `permissions` | `activeTab`, `contextMenus`, `storage`, `scripting` |
+| `permissions` | `activeTab`, `contextMenus`, `storage`, `scripting`, `webRequest`, `notifications`, `downloads` |
 | `host_permissions` | Eagle API (`41595`)、OpenAI API、`https://*/*` |
 | `background.service_worker` | `background.js` |
 | `content_scripts` | 注入 `content-ui.js` 到所有 HTTP(S) 页面 |
@@ -49,6 +49,12 @@ eagle-ai-tagger-extension/
 AI_ANALYZE   → analyzeImage()        调用视觉 AI 生成标签
 AI_TEST      → testAiConnection()    测试 API 连接
 EAGLE_REQUEST→ eagleRequest()        代理 Eagle 本地 API
+AI_VARIATIONS→ generateVariations()  基于反推提示词生成变体
+AI_PALETTE   → extractPalette()      提取主色色卡
+SAVE_ASSET   → saveAsset()           收藏关键词/提示词/色卡
+GET_ASSETS   → getAssets()           读取资产册
+DELETE_ASSET → deleteAsset()         删除资产
+EXPORT_ASSETS→ exportAssets()        导出资产 JSON
 ```
 
 **核心函数：**
@@ -58,6 +64,10 @@ EAGLE_REQUEST→ eagleRequest()        代理 Eagle 本地 API
 | `analyzeImage()` | 构建 prompt、调用 AI API、解析返回 JSON、归一化标签 |
 | `loadExistingTagLibrary()` | 从 Eagle 拉取现有标签库（5 分钟缓存） |
 | `normalizeGeneratedTags()` | 去重、同义词合并、黑名单过滤、标记 reused/new |
+| `generateVariations()` | 基于反推提示词生成 3 个生图变体 |
+| `extractPalette()` | 提取图片主色数组（hex/占比/说明） |
+| `saveAsset()` / `getAssets()` / `deleteAsset()` | 资产册（关键词/提示词/色卡）增删查 |
+| `captureKeyword()` | 右键划词收藏，拆分去重后入关键词册 |
 | `testAiConnection()` | 用简单 prompt 测试端点连通性 |
 | `eagleRequest()` | 代理所有 Eagle API 调用 |
 | `prepareImageForXiaomi()` | 小米服务需要 base64，自动 fetch + 压缩 |
@@ -65,8 +75,8 @@ EAGLE_REQUEST→ eagleRequest()        代理 Eagle 本地 API
 | `incrementUsageStats()` | 累计 Token/调用/图片数统计 |
 
 **AI Prompt 策略：**
-- 生成 2-3 句描述 + N 个标签（默认 12） + 简短素材名
-- 标签语言可选中文/英文
+- 生成 2-3 句描述 + N 个标签（默认 12） + 简短素材名 + 可复制的生图提示词（`reversePrompt`）
+- 标签语言可选中文/英文，反推提示词与变体跟随同一语言设置
 - 优先复用 Eagle 现有标签库（70%+ 复用率）
 - 支持自定义 prompt 覆盖默认行为
 
@@ -190,12 +200,14 @@ GET_DISABLED_SITE_STATE → 查询当前站点是否禁用
 | `aiEndpoint` | string | AI API 端点 |
 | `apiKey` | string | API 密钥 |
 | `aiModel` | string | 模型名 |
-| `tagLanguage` | `"zh"` \| `"en"` | 标签语言 |
+| `tagLanguage` | `"zh"` \| `"en"` | 标签语言，同时决定反推提示词 / 变体语言 |
 | `tagCount` | number | 标签数量（10-15） |
 | `customPrompt` | string | 自定义 prompt |
 | `disabledSites` | string[] | 禁用网站域名列表，支持子域名匹配 |
 | `usageStats` | object | `{ inputTokens, outputTokens, processedImages, apiCalls }` |
 | `savedFingerprints` | object | 已保存图片的哈希指纹（去重用） |
+| `userAssets` | object | 用户资产册：`{ keywords: [], prompts: [], palettes: [] }`，划词收藏 / 提示词收藏 / 色卡收藏 |
+| `localAssets` | object[] | 本地保存资产索引：文件名、提示词、标签、比例、色卡、时间 |
 
 Session 存储：`chrome.storage.session.pendingImage` 临时保存待处理图片。
 
