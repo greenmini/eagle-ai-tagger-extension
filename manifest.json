@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Eagle AI 图片助手",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "从网页挑选图片，用视觉 AI 生成关键词、反推生图提示词，确认后保存到 Eagle，支持独立配置生图 API。",
   "permissions": [
     "activeTab",

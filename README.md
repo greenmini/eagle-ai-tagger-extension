@@ -28,7 +28,7 @@ Eagle AI 图片助手是一个 Chrome Manifest V3 扩展，用来把网页图片
 
 ## 当前版本
 
-最新版本：`v0.4.0`
+最新版本：`v0.4.1`
 
 下载地址：  
 [GitHub Releases](https://github.com/greenmini/eagle-ai-tagger-extension/releases)
@@ -175,6 +175,13 @@ Eagle AI 图片助手是一个 Chrome Manifest V3 扩展，用来把网页图片
 - 大图需要下载、压缩、转 Base64。
 - 登录态或防盗链图片会增加读取失败和重试成本。
 - 首次识别会读取 Eagle 标签库，以便复用现有标签。
+
+`v0.4.1` 更新：
+- 品牌升级：全部视图标题统一为 EPOC，删除 EAGLE IMAGE ASSISTANT 英文，面板底部加水印「design by 印印子」。
+- 区块重排：主面板 01 AI 分析 / 02 生成提示词 / 03 入库设置；删除 Composer 灵感抽卡，改两列布局。
+- 面板交互：四边透明边缘条可拖拽移动面板；面板内圆点光标跟随（rAF 平滑 + hover 反馈 + 拖拽抓取态）。
+- 修复圆点光标偏移：光标移出毛玻璃容器，fixed 定位修正；改用 left/top 消除过渡滞后。
+- 毛玻璃质感升级（参考苹果 Liquid Glass 设计语言）：渐变 tint + 内描边 + 顶部高光，支持 prefers-reduced-transparency 降级。
 
 `v0.4.0` 更新：
 - 生成图片弹层预览：点击放大 + 滚轮缩放（0.2x-4x）+ 拖拽平移 + Esc 关闭。

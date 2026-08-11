@@ -134,7 +134,7 @@ async function saveToEagle() {
     name: normalizeAssetName(itemNameInput.value) || buildShortName(imageData),
     website: imageData.pageUrl,
     tags: tagList.filter(item => item.selected).map(item => item.text),
-    annotation: descriptionInput.value.trim(),
+    annotation: buildEagleAnnotation(descriptionInput.value, reversePromptInput.value),
     headers: imageData.pageUrl ? { referer: imageData.pageUrl } : {}
   };
   if (folderSelect.value) payload.folderId = folderSelect.value;
@@ -166,6 +166,15 @@ function nameFromUrl(url) {
 function buildShortName(payload = {}) {
   const source = payload.alt || payload.pageTitle || nameFromUrl(payload.src);
   return shortenName(source, selectedTags());
+}
+
+function buildEagleAnnotation(description, reversePrompt) {
+  const parts = [];
+  const desc = String(description || "").trim();
+  const prompt = String(reversePrompt || "").trim();
+  if (desc) parts.push(desc);
+  if (prompt) parts.push(`提示词：${prompt}`);
+  return parts.join("\n");
 }
 
 function suggestNameFromCurrentState() {

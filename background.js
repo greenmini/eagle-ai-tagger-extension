@@ -1408,7 +1408,7 @@ function normalizeImageEndpoint(value) {
   return endpoint;
 }
 
-async function generateImage({ prompt, size = "1024x1024", count = 1, negativePrompt = "" }) {
+async function generateImage({ prompt, size = "1024x1024", count = 1, negativePrompt = "", inputImage = "" }) {
   const startedAt = Date.now();
   try {
     const settings = await getImageSettings();
@@ -1427,6 +1427,14 @@ async function generateImage({ prompt, size = "1024x1024", count = 1, negativePr
       size: size || settings.imageSize || "1024x1024"
     };
     if (negativePrompt) body.negative_prompt = String(negativePrompt).slice(0, 2000);
+    // 图生图：参考图（gpt-image 系列用 input_image）
+    if (inputImage) {
+      const ref = String(inputImage || "").trim();
+      if (ref.startsWith("data:image/") || /^https?:\/\//i.test(ref)) {
+        body.input_image = ref;
+        body.input_image_detail = "high";
+      }
+    }
     await incrementUsageStats({ apiCalls: 1 });
     const response = await fetch(endpoint, {
       method: "POST",
