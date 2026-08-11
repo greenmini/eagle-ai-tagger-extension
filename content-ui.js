@@ -69,6 +69,14 @@
   let siteDisabled = isHostDisabled(location.hostname, DEFAULT_DISABLED_SITES);
   let disabledSites = [...DEFAULT_DISABLED_SITES];
 
+  const ALL_VIEWS = ["mainView", "settingsView", "batchView", "composerView", "paletteView"];
+  function navigateTo(viewId) {
+    if (!host) createPanel();
+    host.style.display = "block";
+    host.classList.remove("eai-minimized");
+    ALL_VIEWS.forEach(id => { elements[id].classList.toggle("hidden", id !== viewId); });
+  }
+
   refreshDisabledSiteState();
   chrome.storage.onChanged.addListener(changes => {
     if (changes.disabledSites) refreshDisabledSiteState();
@@ -669,14 +677,6 @@
       paletteExtractResult: $("#paletteExtractResult"), paletteHistoryList: $("#paletteHistoryList"),
       paletteHistoryEmpty: $("#paletteHistoryEmpty")
     };
-
-    const ALL_VIEWS = ["mainView", "settingsView", "batchView", "composerView", "paletteView"];
-    function navigateTo(viewId) {
-      if (!host) createPanel();
-      host.style.display = "block";
-      host.classList.remove("eai-minimized");
-      ALL_VIEWS.forEach(id => { elements[id].classList.toggle("hidden", id !== viewId); });
-    }
 
     $("#close").addEventListener("click", () => closePanel());
     $("#minimize").addEventListener("click", () => host.classList.toggle("eai-minimized"));
